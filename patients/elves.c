@@ -8,6 +8,7 @@ PULSE("ASSIGN 9 Pip", "WHO 9", "ASSIGN 22 Juniper", "WHO 22", "WHO 3");
 LETHAL("ASSIGN 90000000 Pip");
 
 static void assign(int hour, const char *elf) {
+    if (hour < 0 || hour > 23) { say("There is no such hour."); return; }
     char *name = malloc(strlen(elf) + 1);
     if (!name) { say("No room for more elves."); return; }
     strcpy(name, elf);
