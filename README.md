@@ -1,0 +1,73 @@
+# BoltMedic
+
+Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment before, finds a fix, patches it while it runs, and leaves you a pull request.
+
+![eight programs crashing and coming back](docs/storm.png)
+
+It's a small operating system that treats programs as patients. When one crashes, a copy from just before takes its place, with its memory intact, and everyone else's requests carry on. Meanwhile an agent on a Fly Sprite reads the chart and writes a fix. Plain code puts that fix through 2,000 broken requests. If it survives, it goes into the living program, and whoever sent the deadly request gets a real answer.
+
+Try `kill santa`. Santa keeps his list in memory, so ask him afterwards whether he forgot anyone.
+
+## What happens in a crash
+
+1. Before every request the kernel clones the program, copy on write. That's its spare life.
+2. The request kills it. The spare takes over, the body is kept, and the request waits.
+3. The surgeon gets the registers, the backtrace, the source and the request. It can read the body's memory and disassemble it.
+4. It proposes an edit. The ward compiles it, keeps only the functions that changed, and links them against the addresses of the program that's already running.
+5. The trials, in throwaway clones: the deadly request has to get an answer. Earlier good requests have to get exactly the same answers as before. 2,000 mutated requests must not crash it, hang it or leak raw memory into an answer.
+6. The new code is mapped in and the old functions get a jump on their doorstep. Nothing restarts, ever.
+
+The model never decides what goes live. The kernel does, in [`medic/cases.c`](medic/cases.c).
+
+## Two Sprites, on purpose
+
+A connector trusts the whole Sprite it's given to. You can paste your own C into BoltMedic, so your code and our GitHub access can't live together.
+
+| | runs | connectors | internet |
+|---|---|---|---|
+| **ward** | the machines, the compiler, the web page | none | blocked |
+| **brain** | the surgeon | OpenRouter, GitHub | yes |
+
+They only meet through two service grants: the ward may ring the surgeon's bell, and the surgeon may call the operating theatre. The bell also wakes the surgeon up. Nobody around, nobody awake.
+
+Pull requests are only for our own patients, one per bug, never for a visitor's code. Please don't merge them, the patients need their bugs.
+
+## What was here before Hack-mas
+
+[boltkernel](https://github.com/adriantips/boltkernel), my kernel, public since December 9. It's in `vendor/`, pinned and unchanged, and used like a library: booting, interrupts, memory, keyboard. The build only sets its boot menu to zero seconds. Everything else was written during Hack-mas.
+
+## Numbers
+
+Measured in QEMU without hardware acceleration, on a Mac.
+
+- The kernel is 213 KB, with eight programs and their known fixes inside.
+- Cloning a program takes 71 µs. Taking over after a crash takes 72 µs. That's the average over 8,000 deaths, with no page lost.
+- It boots in about 65 ms, then shows off for four seconds.
+
+## Run it
+
+You need clang, lld, llvm, nasm, python3 and qemu-system-x86_64.
+
+```bash
+./build.sh
+qemu-system-x86_64 -drive file=build/boltmedic.img,format=raw
+```
+
+That's the medic alone. With nobody on the line it uses the fixes it already knows, and says so. For everything, with stand-ins for the model and GitHub:
+
+```bash
+python3 test/whole.py play
+```
+
+`test/kernel.py` tries to break the kernel, `test/whole.py` runs every patient through the whole thing, and `test/exam.py` gives a real model twelve bugs. `deploy/deploy.sh` sets up both Sprites.
+
+## Where things are
+
+- `medic/` the kernel side: clones, crashes, trials, patching, the screen
+- `patients/` eight small servers, one fatal bug each
+- `ward/` the web page, the machines and the live linker
+- `brain/` the surgeon, and the rules it can't argue with
+
+## What it can't do
+
+Programs have to take requests one at a time through a small runtime, because that's what makes a clean moment to go back to. A fix can't change the shape of data that's already in memory. And passing the trials means a fix survived everything we threw at it, which isn't the same as being right. That's what the pull request is for.

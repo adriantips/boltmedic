@@ -15,7 +15,7 @@ import surgery
 ROOT = surgery.ROOT
 PORT = int(os.environ.get("PORT", "8080"))
 THEATRE_PORT = int(os.environ.get("THEATRE_PORT", "8081"))
-THEATRE_HOST = os.environ.get("THEATRE_HOST", "127.0.0.1")
+THEATRE_HOST = os.environ.get("THEATRE_HOST", "127.0.0.1")   # 0.0.0.0 on a Sprite, where only a grant gets you in
 BELL = os.environ.get("BELL", "")               # the surgeon's doorbell, e.g. http://bell--brain.sprite.internal/
 MACHINES = int(os.environ.get("MACHINES", "6"))
 EACH = 2                                        # machines per visitor
@@ -50,7 +50,7 @@ class Machine:
         self.source = {p: read(f"{ROOT}/patients/{p}.c") for p in BUILTIN}
         self.original = dict(self.source)
         self.elf = {p: f"{ROOT}/build/p/{p}.elf" for p in BUILTIN}
-        self.patches = collections.Counter()
+        self.patches, self.healed = collections.Counter(), {}
         self.send_lock, self.op = threading.Lock(), threading.Lock()
         self.cells = b""
         self.linked = None
@@ -130,8 +130,11 @@ class Machine:
                 who = c["patient"] if c and c["case"] == j["case"] else None
                 if who:
                     self.patches[who] += 1
-                    if c.get("trying"):
+                    self.healed[who] = (time.time(), j)
+                    if j["source"] == 1:
                         self.source[who] = c["trying"]
+                    else:                               # the pharmacy got there first
+                        self.source[who] = read(f"{ROOT}/patients/rx/{who}.c")
             if c and c["case"] == j["case"] and j["ok"]:
                 self.case = None
             self.verdict.put(j)
@@ -474,8 +477,12 @@ class Web(Quiet):
                 m.send("K", self.body(512))
                 return self.out(204)
             if what[1] == "ask" and len(what) == 4:             # curl .../ask/MACHINE/santa -d "COUNT"
-                r = m.ask(re.sub(r"\W", "", what[3])[:15], self.body(1000))
-                return self.out(r["status"], r["reply"] + "\n", "text/plain; charset=utf-8")
+                who, began, more = re.sub(r"\W", "", what[3])[:15], time.time(), {}
+                r = m.ask(who, self.body(1000))
+                at, v = m.healed.get(who, (0, None))
+                if at > began:
+                    more["X_BoltMedic"] = f"crashed, healed by the {'surgeon' if v['source'] == 1 else 'pharmacy'} in {v['ms'] / 1000:.1f} s, fix {v['fix']}"
+                return self.out(r["status"], r["reply"] + "\n", "text/plain; charset=utf-8", **more)
             if what[1] == "admit":
                 return self.admit(m)
             self.out(404, {"error": "Nothing here."})
@@ -484,9 +491,9 @@ class Web(Quiet):
 
     def start(self):
         self.body()
-        who = self.headers.get("Fly-Client-IP") or self.client_address[0]
+        who = self.headers.get("Fly-Client-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
         with lock:
-            mine = [m for m in machines.values() if m.owner == who]
+            mine = [m for m in machines.values() if who and m.owner == who]
             if len(mine) >= EACH:
                 idle = [m for m in mine if not m.viewers]
                 if not idle:
