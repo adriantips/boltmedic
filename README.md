@@ -61,7 +61,9 @@ That's the medic alone. With nobody on the line it uses the fixes it already kno
 python3 test/whole.py play
 ```
 
-`test/kernel.py` tries to break the kernel, `test/whole.py` runs every patient through the whole thing, and `test/exam.py` gives a real model twelve bugs. `deploy/deploy.sh` sets up both Sprites.
+The image also boots from a USB stick, on a PC that still has legacy BIOS boot. So far that's only been tried in QEMU.
+
+`test/boot.py` boots it six ways, `test/kernel.py` tries to break the kernel, `test/whole.py` runs every patient through the whole thing, and `test/exam.py` gives a real model twelve bugs. `deploy/deploy.sh` sets up both Sprites.
 
 ## Where things are
 

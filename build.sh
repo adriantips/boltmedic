@@ -67,7 +67,11 @@ o = sys.argv[1]
 r = lambda n: open(f"{o}/{n}", "rb").read()
 k = r("kernel.bin")
 k += bytes(-len(k) % 512)
-open(f"{o}/boltmedic.img", "wb").write(r("stage1.bin").ljust(512, b"\0") + r("stage2.bin").ljust(33 * 512, b"\0") + k)
+mbr = bytearray(r("stage1.bin").ljust(512, b"\0"))
+assert not any(mbr[446:510])
+size = max(2 << 20, 34 * 512 + len(k)) // 512      # smaller than a cylinder and some BIOSes won't touch it
+mbr[446:462] = b"\x80\0\2\0\xda\xfe\xff\xff" + (1).to_bytes(4, "little") + (size - 1).to_bytes(4, "little")     # others want a partition to boot from
+open(f"{o}/boltmedic.img", "wb").write((bytes(mbr) + r("stage2.bin").ljust(33 * 512, b"\0") + k).ljust(size * 512, b"\0"))
 PY
 python3 $K/mkboothdr.py $O/boltmedic.img 34 "$SIZE" > /dev/null
 echo "OK: build/boltmedic.img, kernel $((SIZE / 1024)) KB"
