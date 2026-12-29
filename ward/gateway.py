@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""The ward. Gives every visitor a BoltMedic of their own, shows its screen in the
+browser, compiles fixes, and answers the surgeon's questions.
+
+Holds no keys and starts no connections to the internet. The surgeon works in
+another Sprite and calls in on the theatre port.
+"""
+import base64, collections, json, mmap, os, queue, re, resource, secrets, shutil, signal, socket, struct, subprocess, sys
+import tempfile, threading, time, traceback, urllib.request, zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import surgery
+
+ROOT = surgery.ROOT
+PORT = int(os.environ.get("PORT", "8080"))
+THEATRE_PORT = int(os.environ.get("THEATRE_PORT", "8081"))
+THEATRE_HOST = os.environ.get("THEATRE_HOST", "127.0.0.1")
+BELL = os.environ.get("BELL", "")               # the surgeon's doorbell, e.g. http://bell--brain.sprite.internal/
+MACHINES = int(os.environ.get("MACHINES", "6"))
+PHARMACY = os.environ.get("PHARMACY", "1") != "0"
+QEMU = os.environ.get("QEMU") or shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
+RAM = 64
+BUILTIN = ("santa", "cocoa", "sleigh", "elves", "cards", "lights", "gifts", "letters")
+AWAY = 45                                       # seconds without a viewer before a machine is switched off
+OLDEST = 40 * 60                                # and nobody keeps one forever while others wait
+
+machines, lock = {}, threading.RLock()
+wake = threading.Condition(lock)                # something for the surgeon
+surgeon_open = False
+
+
+def read(path, mode="r"):
+    with open(path, mode) as f:
+        return f.read()
+
+
+class Machine:
+    def __init__(self):
+        self.id = secrets.token_urlsafe(9)
+        self.born = self.used = time.time()
+        self.dir = tempfile.mkdtemp(prefix="bm", dir="/dev/shm" if os.path.isdir("/dev/shm") else "/tmp")
+        self.viewers, self.dead = set(), False
+        self.hello = threading.Event()
+        self.waiting, self.next_id = {}, 1      # request id -> queue
+        self.verdict, self.memory, self.admitted = queue.Queue(), queue.Queue(), queue.Queue()
+        self.case = None                        # what's on the table
+        self.source = {p: read(f"{ROOT}/patients/{p}.c") for p in BUILTIN}
+        self.original = dict(self.source)
+        self.elf = {p: f"{ROOT}/build/p/{p}.elf" for p in BUILTIN}
+        self.patches = collections.Counter()
+        self.send_lock, self.op = threading.Lock(), threading.Lock()
+        self.cells = b""
+        self.linked = None
+        ram = f"{self.dir}/ram"
+        cmd = [QEMU, "-accel", "kvm", "-accel", "tcg,tb-size=32", "-object", f"memory-backend-file,id=ram,size={RAM}M,mem-path={ram},share=on",
+               "-machine", "memory-backend=ram", "-m", str(RAM), "-display", "none", "-vga", "std", "-net", "none", "-no-reboot",
+               "-drive", f"file={ROOT}/build/boltmedic.img,format=raw,if=ide,snapshot=on", "-serial", "null",
+               "-serial", f"unix:{self.dir}/wire,server,nowait", "-monitor", "none"]
+        if sys.platform.startswith("linux"):
+            cmd += ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
+        self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.w = self._wire()
+        threading.Thread(target=self._listen, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _wire(self):
+        for _ in range(300):
+            s = socket.socket(socket.AF_UNIX)
+            try:
+                s.connect(f"{self.dir}/wire")
+                return s
+            except OSError:
+                s.close()
+                if self.p.poll() is not None:
+                    raise RuntimeError("the machine didn't start")
+                time.sleep(0.02)
+        raise RuntimeError("the machine doesn't answer")
+
+    def send(self, kind, body=b""):
+        try:
+            with self.send_lock:
+                self.w.sendall(b"\xb0\x17" + kind.encode() + len(body).to_bytes(3, "little") + body)
+        except OSError:
+            pass
+
+    def _listen(self):
+        buf = b""
+        while not self.dead:
+            try:
+                d = self.w.recv(65536)
+            except OSError:
+                d = b""
+            if not d:
+                break
+            buf += d
+            while True:
+                i = buf.find(b"\xb0\x17")
+                if i < 0 or len(buf) < i + 6:
+                    break
+                n = int.from_bytes(buf[i + 3:i + 6], "little")
+                if len(buf) < i + 6 + n:
+                    break
+                kind, body, buf = chr(buf[i + 2]), buf[i + 6:i + 6 + n], buf[i + 6 + n:]
+                try:
+                    self._frame(kind, json.loads(body))
+                except Exception:
+                    traceback.print_exc()
+        self.close()
+
+    def _frame(self, kind, j):
+        if kind == "H":
+            self.info = j
+            self.hello.set()
+        elif kind == "L":
+            q = self.waiting.pop(j["id"], None)
+            if q:
+                q.put(j)
+        elif kind == "C":
+            j["seen"] = False
+            j["tries"] = 0
+            with wake:
+                self.case = j
+                wake.notify_all()
+        elif kind == "V":
+            c = self.case
+            if j["ok"]:
+                who = c["patient"] if c and c["case"] == j["case"] else None
+                if who:
+                    self.patches[who] += 1
+                    if c.get("trying"):
+                        self.source[who] = c["trying"]
+            if c and c["case"] == j["case"] and j["ok"]:
+                self.case = None
+            self.verdict.put(j)
+        elif kind == "X":
+            if self.case and self.case["case"] == j["case"]:
+                self.case = None
+        elif kind == "M":
+            self.memory.put(j)
+        elif kind == "A":
+            self.admitted.put(j)
+
+    def _watch(self):
+        """Reads the screen out of the machine's memory, and sends what changed."""
+        while not self.hello.wait(0.1):
+            if self.dead:
+                return
+            self.send("S", b"\1")                       # hello, and no need to draw on a monitor
+        self.link()
+        h = self.info
+        size = h["cols"] * h["rows"] * 2
+        with open(f"{self.dir}/ram", "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            self.look = base64.b64encode(m[h["font"]:h["font"] + 4096] + m[h["palette"]:h["palette"] + 64]).decode()
+            while not self.dead:
+                now = m[h["cells"]:h["cells"] + size]
+                if now != self.cells:
+                    with lock:
+                        old, self.cells = self.cells, now
+                        msg = "d" + pack(diff(old, now)) if old else "f" + pack(now)
+                        for q in list(self.viewers):
+                            if q.qsize() > 60:          # a slow line gets whole pictures, less often
+                                while not q.empty():
+                                    q.get_nowait()
+                                q.put("f" + pack(now))
+                            else:
+                                q.put(msg)
+                time.sleep(0.04 if self.viewers else 0.25)
+
+    def link(self):
+        if not self.hello.is_set():
+            return
+        state = 1 if surgeon_near() else 0
+        if state and not PHARMACY:
+            state = 2
+        if state != self.linked:
+            self.linked = state
+            self.send("B", bytes([state]))
+
+    def ask(self, who, req, wait=100):
+        q = queue.Queue()
+        with lock:
+            id, self.next_id = self.next_id, self.next_id + 1
+        self.waiting[id] = q
+        self.used = time.time()
+        self.send("R", struct.pack("<I", id) + who.encode() + b"\0" + req)
+        try:
+            return q.get(timeout=wait)
+        except queue.Empty:
+            self.waiting.pop(id, None)
+            return {"status": 504, "reply": "No answer."}
+
+    def say(self, text, colour=5):
+        for line in text.splitlines()[:4]:
+            self.send("T", bytes([colour]) + line[:240].encode("ascii", "replace"))
+
+    def close(self):
+        with lock:
+            if self.dead:
+                return
+            self.dead = True
+            machines.pop(self.id, None)
+            for q in self.viewers:
+                q.put(None)
+        self.p.kill()
+        self.p.wait()
+        try:
+            self.w.close()
+        except OSError:
+            pass
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def pack(b):
+    return base64.b64encode(zlib.compress(b, 6)).decode()
+
+
+def diff(a, b):
+    """Where the screen changed: cell number, count, cells."""
+    out, n, i = bytearray(), len(b) // 2, 0
+    x, y = memoryview(a).cast("H"), memoryview(b).cast("H")
+    while i < n:
+        if x[i] == y[i]:
+            i += 1
+            continue
+        j = last = i
+        while j < n and j - last < 4:
+            if x[j] != y[j]:
+                last = j
+            j += 1
+        out += struct.pack("<HH", i, last + 1 - i) + b[i * 2:(last + 1) * 2]
+        i = last + 1
+    return bytes(out)
+
+
+# ---- the surgeon
+def surgeon_near():
+    return surgeon_open
+
+
+def bell():
+    """While somebody's here, holds a line open to the surgeon's Sprite. That wakes it,
+    keeps it awake, and tells us every few seconds whether it's taking patients."""
+    global surgeon_open
+    while True:
+        time.sleep(0.3)
+        if not machines:
+            continue
+        try:
+            with urllib.request.urlopen(urllib.request.Request(BELL, data=b"{}", method="POST"), timeout=30) as r:
+                while machines:
+                    line = r.readline()
+                    if not line:
+                        break
+                    surgeon_open = bool(json.loads(line).get("open"))
+                    for m in list(machines.values()):
+                        m.link()
+        except Exception as e:
+            print("bell:", e, flush=True)
+            time.sleep(5)
+        surgeon_open = False
+        for m in list(machines.values()):
+            m.link()
+
+
+def janitor():
+    while True:
+        time.sleep(5)
+        now = time.time()
+        with lock:
+            crowded = len(machines) >= MACHINES
+            old = [m for m in machines.values() if (not m.viewers and now - m.used > AWAY) or (crowded and now - m.born > OLDEST)
+                   or m.p.poll() is not None]
+        for m in old:
+            m.close()
+
+
+def lines_for(m, chart):
+    """Adds file and line to a backtrace, where the running code still matches the source."""
+    who = chart["patient"]
+    tool = next((shutil.which(n) for n in ("llvm-symbolizer", *(f"llvm-symbolizer-{v}" for v in range(24, 13, -1))) if shutil.which(n)), None)
+    out = []
+    for i, f in enumerate(chart["frames"]):
+        at = int(f["at"], 16) - (1 if i else 0)
+        text = f["in"].split("+")[0]
+        if tool and at < surgery.BASE and not m.patches[who]:
+            r = subprocess.run([tool, "--obj=" + m.elf[who], hex(at)], capture_output=True, text=True, timeout=10).stdout.splitlines()
+            if len(r) > 1 and r[1].count(":") >= 2 and r[1].split(":")[-2] not in ("0", "?"):
+                text += f"  {os.path.basename(r[1].rsplit(':', 1)[0])}"
+        out.append(text)
+    return out
+
+
+def try_fix(m, c, label, source):
+    who = c["patient"]
+    with m.op, tempfile.TemporaryDirectory() as t:
+        if m.case is not c:
+            return {"ok": False, "stage": "closed", "why": "that case is closed"}
+        with open(f"{t}/old.c", "w") as f:
+            f.write(m.original[who])                    # patches are always against what was loaded
+        with open(f"{t}/new.c", "w") as f:
+            f.write(source)
+        try:
+            changed = surgery.cut(f"{t}/old.c", f"{t}/new.c", m.elf[who], f"{t}/rx", slot=m.patches[who])
+        except surgery.Refused as e:
+            c["tries"] += 1
+            m.say(f"  no: {str(e).splitlines()[0]}")
+            return {"ok": False, "stage": "compile", "why": str(e)}
+        while not m.verdict.empty():
+            m.verdict.get_nowait()
+        c["trying"] = source
+        c["tries"] += 1
+        label = re.sub(r"[^ -~]", " ", label)[:60]
+        m.send("P", struct.pack("<I", c["case"]) + label.encode() + b"\0" + read(f"{t}/rx", "rb"))
+        try:
+            v = m.verdict.get(timeout=60)
+        except queue.Empty:
+            v = {"ok": False, "stage": "time", "why": "the trials took too long"}
+        v["changed_functions"] = changed
+        return v
+
+
+class Quiet(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 120
+    log_message = lambda *a: None
+
+    def body(self, most=65536):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > most:
+            self.close_connection = True
+            raise ValueError("too big")
+        return self.rfile.read(n)
+
+    def out(self, code, body=b"", kind="application/json", **more):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in more.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+
+
+class Theatre(Quiet):
+    """Only the surgeon can reach this port."""
+    def do_POST(self):
+        try:
+            j = json.loads(self.body(262144) or b"{}")
+            if self.path == "/next":
+                return self.next(min(float(j.get("wait", 20)), 50))
+            m = machines.get(j.get("machine", ""))
+            c = m.case if m else None
+            if not c or c["case"] != j.get("case"):
+                return self.out(410, {"ok": False, "stage": "closed", "why": "that case is closed"})
+            if self.path == "/try":
+                return self.out(200, try_fix(m, c, str(j["label"]), str(j["source"])))
+            if self.path == "/memory":
+                with m.op:
+                    m.send("M", struct.pack("<IQI", c["case"], int(j["at"]) & (1 << 64) - 1, min(int(j.get("length", 64)), 256)))
+                    return self.out(200, m.memory.get(timeout=10))
+            if self.path == "/disassemble":
+                r = subprocess.run([surgery.tool("llvm-objdump"), "-d", "--no-show-raw-insn", "-M", "intel",
+                                    "--disassemble-symbols=" + re.sub(r"\W", "", str(j["function"])), m.elf[c["patient"]]],
+                                   capture_output=True, text=True, timeout=10)
+                return self.out(200, {"code": r.stdout[-6000:]})
+            if self.path == "/say":
+                m.say(str(j["text"]), 9 if j.get("link") else 5)
+                return self.out(200, {})
+            if self.path == "/giveup":
+                m.send("G", struct.pack("<I", c["case"]))
+                return self.out(200, {})
+            self.out(404, {})
+        except (KeyError, ValueError, TypeError, queue.Empty, subprocess.SubprocessError) as e:
+            self.out(400, {"ok": False, "why": f"bad call: {e!r}"})
+
+    def next(self, wait):
+        end = time.time() + wait
+        with wake:
+            while True:
+                for m in machines.values():
+                    c = m.case
+                    if c and not c["seen"]:
+                        c["seen"] = True
+                        break
+                else:
+                    left = end - time.time()
+                    if left <= 0:
+                        return self.out(204)
+                    wake.wait(left)
+                    continue
+                break
+        chart = {k: v for k, v in c.items() if k not in ("seen", "tries", "trying")}
+        chart["frames"] = lines_for(m, c)
+        self.out(200, {"machine": m.id, "chart": chart, "source": m.source[c["patient"]], "header": read(f"{ROOT}/patients/bolt.h")})
+
+
+class Web(Quiet):
+    def machine(self):
+        m = machines.get(self.path.split("/")[2] if self.path.count("/") > 1 else "")
+        if not m:
+            self.out(404, {"error": "That machine is off."})
+        return m
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/":
+            return self.out(200, read(f"{ROOT}/ward/index.html", "rb"), "text/html; charset=utf-8", Cache_Control="no-store",
+                            Content_Security_Policy="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                                    "connect-src 'self'; frame-ancestors 'none'", X_Content_Type_Options="nosniff")
+        if path == "/health":
+            return self.out(200, {"machines": len(machines), "surgeon": surgeon_near()})
+        if path.startswith("/screen/"):
+            m = self.machine()
+            return m and self.stream(m)
+        self.out(404, {"error": "Nothing here."})
+
+    def stream(self, m):
+        if not m.hello.wait(15) or m.dead:
+            return self.out(503, {"error": "The machine didn't start."})
+        while not hasattr(m, "look") or not m.cells:
+            time.sleep(0.02)
+        q = queue.Queue()
+        with lock:
+            m.viewers.add(q)
+            q.put("f" + pack(m.cells))
+        self.send_response(200)
+        for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.wfile.write(f"data: h{json.dumps({'cols': m.info['cols'], 'rows': m.info['rows'], 'look': m.look})}\n\n".encode())
+            while True:
+                try:
+                    msg = q.get(timeout=15)
+                except queue.Empty:
+                    msg = ""                            # still here?
+                if msg is None:
+                    self.wfile.write(b"data: x\n\n")
+                    return
+                self.wfile.write(f"data: {msg}\n\n".encode() if msg else b":\n\n")
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            with lock:
+                m.viewers.discard(q)
+                m.used = time.time()
+
+    def do_POST(self):
+        try:
+            if self.path == "/start":
+                return self.start()
+            m = self.machine()
+            if not m:
+                return
+            what = self.path.split("/")
+            m.used = time.time()
+            if what[1] == "keys":
+                m.send("K", self.body(512))
+                return self.out(204)
+            if what[1] == "ask" and len(what) == 4:             # curl .../ask/MACHINE/santa -d "COUNT"
+                r = m.ask(re.sub(r"\W", "", what[3])[:15], self.body(1000))
+                return self.out(r["status"], r["reply"] + "\n", "text/plain; charset=utf-8")
+            if what[1] == "admit":
+                return self.admit(m)
+            self.out(404, {"error": "Nothing here."})
+        except ValueError as e:
+            self.out(400, {"error": str(e)})
+
+    def start(self):
+        self.body()
+        with lock:
+            if len(machines) >= MACHINES:                       # full: watch somebody else's
+                m = max(machines.values(), key=lambda m: len(m.viewers))
+                return self.out(200, {"machine": m.id, "watching": True})
+            try:
+                m = Machine()
+            except RuntimeError as e:
+                return self.out(503, {"error": str(e)})
+            machines[m.id] = m
+        self.out(200, {"machine": m.id, "watching": False})
+
+    def admit(self, m):
+        j = json.loads(self.body())
+        name = re.sub(r"[^a-z0-9]", "", str(j.get("name", "")).lower())[:12] or "guest"
+        if name in BUILTIN:
+            return self.out(400, {"error": f"{name} is taken."})
+        source = str(j.get("source", ""))
+        with m.op:
+            src = f"{m.dir}/{name}.c"
+            with open(src, "w") as f:
+                f.write(source)
+            try:
+                surgery.build(src, f"{m.dir}/{name}.elf")
+            except surgery.Refused as e:
+                return self.out(400, {"error": str(e)})
+            slim = f"{m.dir}/{name}.bin"
+            surgery.run([surgery.tool("llvm-objcopy"), "--strip-debug", f"{m.dir}/{name}.elf", slim])
+            while not m.admitted.empty():
+                m.admitted.get_nowait()
+            m.source[name] = m.original[name] = source
+            m.elf[name] = f"{m.dir}/{name}.elf"
+            m.patches[name] = 0
+            m.send("A", name.encode() + b"\0" + read(slim, "rb"))
+            try:
+                ok = m.admitted.get(timeout=10)["ok"]
+            except queue.Empty:
+                ok = False
+        self.out(200 if ok else 400, {"name": name} if ok else {"error": "It died in setup(), or the bed isn't free yet."})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    threading.Thread(target=janitor, daemon=True).start()
+    if BELL:
+        threading.Thread(target=bell, daemon=True).start()
+    threading.Thread(target=Server((THEATRE_HOST, THEATRE_PORT), Theatre).serve_forever, daemon=True).start()
+    print(f"ward on :{PORT}, theatre on {THEATRE_HOST}:{THEATRE_PORT}", flush=True)
+    try:
+        Server(("", PORT), Web).serve_forever()
+    finally:
+        for m in list(machines.values()):
+            m.close()
+
+
+if __name__ == "__main__":
+    main()

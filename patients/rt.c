@@ -94,7 +94,8 @@ static void vformat(char *out, const char *f, va_list ap) {
 void say(const char *f, ...)               { va_list ap; va_start(ap, f); vformat(0, f, ap); va_end(ap); }
 void format(char *out, const char *f, ...) { va_list ap; va_start(ap, f); vformat(out, f, ap); va_end(ap); }
 
-// ---- heap: first fit, fenced on both sides, and freed memory turns to 0xDD
+// ---- heap: first fit, fenced on both sides. New memory is full of 0xAA and
+// freed memory of 0xDD, so nobody gets away with reading either.
 #define FENCE 0x5AFE5AFEul
 typedef struct block { size_t size, used; struct block *next; size_t fence; } block;
 static block *heap;
@@ -112,7 +113,7 @@ void *malloc(size_t n) {
     block **p = &heap;
     for (; *p; p = &(*p)->next) {
         check(*p);
-        if (!(*p)->used && (*p)->size >= n) { (*p)->used = 1; return *p + 1; }
+        if (!(*p)->used && (*p)->size >= n) { (*p)->used = 1; return memset(*p + 1, 0xAA, (*p)->size); }
     }
     size_t whole = sizeof(block) + n + 16;
     long at = gate(OP_BRK, 0, 0);
@@ -121,7 +122,7 @@ void *malloc(size_t n) {
     b->size = n; b->used = 1; b->next = NULL; b->fence = FENCE;
     *(size_t *)((char *)(b + 1) + n) = FENCE;
     *p = b;
-    return b + 1;
+    return memset(b + 1, 0xAA, n);
 }
 
 void free(void *p) {

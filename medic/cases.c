@@ -148,6 +148,8 @@ static void answer(uint32_t id, int status, const char *b, uint32_t n) {
     if (id) wire_json('L', "{\"id\":%u,\"status\":%d,\"reply\":%B}", (uint64_t)id, status, b, n);
 }
 
+static void sorry(uint32_t id, int status, const char *b) { answer(id, status, b, (uint32_t)strlen(b)); }
+
 static void remember(patient_t *p, const req_t *r) {
     for (int i = 0; i < p->ngood; i++)
         if (p->good[i].len == r->len && !memcmp(p->good[i].b, r->b, r->len)) return;
@@ -172,19 +174,19 @@ static void start(patient_t *p) {
     for (int i = 0; i < p->nbad; i++)
         if (p->bad_hash[i] == h) {
             p->busy = 0; p->refused++;
-            answer(p->now_id, 500, "This request is known to be deadly, and there's no fix yet.", 59);
+            sorry(p->now_id, 500, "This request is known to be deadly, and there's no fix yet.");
             if (!p->now_self) say(K_AMBER, "%s: refused a request that already killed it once", p->name);
             return;
         }
     for (int i = 0; i < MAX_CASES; i++)
         if (is_open(&cases[i]) && cases[i].pt == p && hash(cases[i].req.b, cases[i].req.len) == h) {
             p->busy = 0;
-            answer(p->now_id, 503, "Someone just asked that, and it's in surgery because of it.", 59);
+            sorry(p->now_id, 503, "Someone just asked that, and it's in surgery because of it.");
             if (!p->now_self) say(K_AMBER, "%s is already in surgery over that one", p->name);
             return;
         }
     p->spare = life_clone(p->live);
-    if (!p->spare) { p->busy = 0; answer(p->now_id, 503, "Out of memory.", 14); return; }
+    if (!p->spare) { p->busy = 0; sorry(p->now_id, 503, "Out of memory."); return; }
     life_ask(p->live, p->now.b, p->now.len);
     p->busy = 1;
 }
@@ -258,7 +260,7 @@ static void crash(patient_t *p) {
     say(K_RED, "%s crashed: %s", p->name, title);
     say(K_GREEN, "%s is back after %lu us, nothing forgotten", p->name, (unsigned long)p->takeover_us);
     if (!c || !p->spare) {
-        answer(p->now_id, 503, "The ward is full.", 17);
+        sorry(p->now_id, 503, "The ward is full.");
         life_drop(body); life_drop(p->spare); p->spare = 0;
         return;
     }
@@ -307,7 +309,7 @@ void case_give_up(case_t *c, const char *why_) {
     patient_t *p = c->pt;
     close_case(c, C_LOST);
     if (p->nbad < 16) p->bad_hash[p->nbad++] = hash(c->req.b, c->req.len);
-    answer(c->ask_id, 500, "No fix this time. The patient lives, but it won't take that request again.", 75);
+    sorry(c->ask_id, 500, "No fix this time. The patient lives, but it won't take that request again.");
     say(K_AMBER, "%s. %s lives on and refuses that request", why_, p->name);
     wire_json('X', "{\"case\":%d,\"cured\":false}", c->id);
 }
@@ -326,7 +328,7 @@ void case_last_resort(case_t *c, const char *why_) {
 enum { T_FATAL, T_GOOD, T_MUTANT, T_LIVE };
 static struct {
     case_t  *c;
-    int      stage, i, second;
+    int      stage, i, second, asked, dirty;    // dirty: this clone has heard odd bytes
     patch_t  rx;
     life_t  *master;                    // the moment before, already patched
     life_t  *a, *b;                     // a: with the fix, b: without
@@ -419,7 +421,7 @@ int case_try(int id, const uint8_t *blob, uint32_t n, const char *label, int sou
         wire_json('V', "{\"case\":%d,\"fix\":0,\"ok\":false,\"stage\":\"fit\",\"why\":%J}", id, no);
         return -1;
     }
-    tr.c = c; tr.master = m; tr.stage = T_FATAL; tr.i = 0; tr.second = 0; tr.a = tr.b = 0;
+    tr.c = c; tr.master = m; tr.stage = T_FATAL; tr.i = 0; tr.second = tr.asked = 0; tr.a = tr.b = 0;
     tr.changed = tr.compared = 0; tr.ngood = c->pt->ngood;
     tr.rng = 0x9E3779B97F4A7C15ull ^ hash(blob, n);
     tr.began = rdtsc();
@@ -445,7 +447,19 @@ static int go(life_t *l, uint32_t limit) {
 
 static int same(life_t *a, life_t *b) { return a->rep_len == b->rep_len && !memcmp(a->rep, b->rep, a->rep_len); }
 
+static int plain(const char *b, uint32_t n) {
+    while (n--) if (b[n] < 32 || b[n] > 126) return 0;
+    return 1;
+}
+
 static void next_run(void) {
+    // A clone gets three broken requests and a good one before it's thrown away:
+    // some damage only shows later.
+    if (tr.stage == T_MUTANT && tr.second < 3) {
+        life_drop(tr.b); tr.b = 0;
+        if (++tr.second < 3) tr.i++;
+        return;
+    }
     life_drop(tr.a); life_drop(tr.b); tr.a = tr.b = 0; tr.second = 0;
     tr.i++;
 }
@@ -480,12 +494,18 @@ static void trial_step(void) {
         if (tr.stage == T_MUTANT && tr.i >= MUTANTS)    { tr.stage = T_LIVE; tr.i = 0; continue; }
         if (tr.stage == T_LIVE && p->busy) return;      // not while it's talking to somebody
 
+        if (tr.a && tr.second && tr.a->idle && !tr.asked) {     // same clone, next request
+            if (tr.second < 3 || !tr.ngood) mutate(&tr.m); else tr.m = p->good[rnd((uint32_t)tr.ngood)];
+            life_ask(tr.a, tr.m.b, tr.m.len);
+            tr.asked = 1;
+        }
         if (!tr.a) {
+            tr.asked = 1; tr.dirty = 0;
             if (tr.stage == T_MUTANT) mutate(&tr.m);
             tr.a = life_clone(tr.stage == T_LIVE ? p->live : tr.master);
             if (tr.a && tr.stage == T_LIVE && patch_apply(tr.a, &tr.rx) != 0) { fail("live", "it doesn't fit the living patient", 0); return; }
             // the unpatched twin, to compare answers with
-            if (tr.stage == T_GOOD || (tr.stage == T_MUTANT && tr.i % 4 == 0)) tr.b = life_clone(c->before);
+            if (tr.stage == T_GOOD || tr.stage == T_MUTANT) tr.b = life_clone(c->before);
             if (!tr.a) { fail("fit", "out of memory", 0); return; }
             life_ask(tr.a, r->b, r->len);
             if (tr.b) life_ask(tr.b, r->b, r->len);
@@ -503,10 +523,15 @@ static void trial_step(void) {
             fail(st[tr.stage], why_, r);
             return;
         }
+        if (!plain(r->b, r->len)) tr.dirty = 1;
+        if (!tr.dirty && !plain(tr.a->rep, tr.a->rep_len)) {
+            fail(tr.stage == T_FATAL ? "fatal" : tr.stage == T_GOOD ? "good" : "mutant", "raw memory leaks into its answer", r);
+            return;
+        }
         if (tr.stage == T_FATAL || tr.stage == T_LIVE) {
             if (!tr.a->rep_len) { fail("fatal", "it survives, but says nothing", r); return; }
             if (tr.stage == T_LIVE) { operate(); return; }
-            next_run(); tr.i = 0; tr.stage = T_GOOD;
+            next_run(); tr.i = 0; tr.asked = 0; tr.stage = T_GOOD;
             continue;
         }
         if (tr.b) {
@@ -521,6 +546,7 @@ static void trial_step(void) {
             }
         }
         if (tr.stage == T_MUTANT) c->ran = tr.i + 1;
+        tr.asked = 0;
         next_run();
     }
 }

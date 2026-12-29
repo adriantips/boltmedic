@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BoltMedic</title>
+<meta name="description" content="Kill a running program. Watch it come back, get fixed and carry on.">
+<style>
+  :root { --bg: #040806; --green: #35c46a; --dim: #2c8a54; --white: #e8f5ea; --gold: #ffc93c; --moss: #17402a; --red: #ff6b6b }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--bg); color: var(--green); font: 14px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace }
+  main { width: min(100vw, calc((100vh - 5.5rem) * 4 / 3), 1280px); margin: 0 auto; padding: .75rem }
+  canvas { display: block; width: 100%; image-rendering: pixelated; cursor: text; outline: 0 }
+  nav { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: .75rem .4rem }
+  button, summary { background: none; border: 0; padding: .2rem 0; color: var(--dim); font: inherit; cursor: pointer; list-style: none }
+  button:hover, summary:hover, button:focus-visible, summary:focus-visible { color: var(--white) }
+  button:focus-visible, summary:focus-visible, textarea:focus-visible, input:focus-visible { outline: 1px solid var(--dim); outline-offset: 3px }
+  nav button:first-child { color: var(--gold) }
+  section { padding: 0 .4rem 3rem; max-width: 62rem }
+  p { margin: .5rem 0; color: var(--dim) }
+  pre { margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--white) }
+  textarea, input { background: transparent; color: var(--white); border: 1px solid var(--moss); font: inherit; padding: .5rem }
+  textarea { width: 100%; height: 24rem; resize: vertical; tab-size: 4; display: block; margin: .75rem 0 }
+  #say { color: var(--red); white-space: pre-wrap }
+  #keys { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px }
+  [hidden] { display: none }
+</style>
+<main>
+  <canvas id="c" width="1024" height="768" tabindex="0" aria-label="The BoltMedic screen"></canvas>
+  <input id="keys" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true" tabindex="-1">
+  <nav id="nav">
+    <button data-type="kill santa">kill santa</button>
+    <button data-type="storm">storm</button>
+    <button data-type="chart">chart</button>
+    <button data-type="help">help</button>
+    <button data-show="own">bring your own program</button>
+    <button data-show="curl">curl</button>
+  </nav>
+  <section id="curl" hidden>
+    <p>The programs answer real requests. The deadly one takes a while, because it waits for the fix.</p>
+    <pre id="lines"></pre>
+  </section>
+  <section id="own" hidden>
+    <p>Write a small server in C with a bug in it, then find the request that kills it.</p>
+    <textarea id="src" spellcheck="false" aria-label="C source"></textarea>
+    <input id="name" value="wishes" maxlength="12" size="12" aria-label="Name"> &nbsp; <button id="admit">admit it</button>
+    <p id="say" role="status"></p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id), c = $("c"), g = c.getContext("2d", { alpha: false })
+let id, cols = 128, rows = 48, cells, font, colour, watching, chain = Promise.resolve(), over
+const post = (path, body) => fetch(path, { method: "POST", body })
+
+const bytes = s => Uint8Array.from(atob(s), x => x.charCodeAt(0))
+const inflate = async s => new Uint8Array(await new Response(new Blob([bytes(s)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer())
+
+// The font and the colours come out of the machine too.
+const glyphs = new Map()
+function glyph(cell) {
+  let i = glyphs.get(cell)
+  if (i) return i
+  const ch = cell & 255, fg = colour[cell >> 8 & 15], bg = colour[cell >> 12]
+  i = g.createImageData(8, 16)
+  const px = new Uint32Array(i.data.buffer)
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 8; x++) px[y * 8 + x] = font[ch * 16 + y] & 128 >> x ? fg : bg
+  glyphs.set(cell, i)
+  return i
+}
+const put = (n, cell) => { if (cells[n] !== cell) { cells[n] = cell; g.putImageData(glyph(cell), n % cols * 8, (n / cols | 0) * 16) } }
+
+async function show(m) {
+  if (m[0] == "h") {
+    const h = JSON.parse(m.slice(1)), look = bytes(h.look)
+    cols = h.cols; rows = h.rows; c.width = cols * 8; c.height = rows * 16
+    cells = new Int32Array(cols * rows).fill(-1)
+    font = look.slice(0, 4096)
+    colour = [...new Uint32Array(look.slice(4096).buffer)].map(v => 0xff000000 | (v & 255) << 16 | v & 0xff00 | v >> 16 & 255)
+  } else if (m[0] == "f") {
+    new Uint16Array((await inflate(m.slice(1))).buffer).forEach((v, n) => put(n, v))
+  } else if (m[0] == "d") {
+    const d = new Uint16Array((await inflate(m.slice(1))).buffer)
+    for (let i = 0; i < d.length;) { const at = d[i++], n = d[i++]; for (let k = 0; k < n; k++) put(at + k, d[i++]) }
+  }
+}
+
+async function start() {
+  const r = await post("/start").then(r => r.json()).catch(() => ({ error: "The ward doesn't answer." }))
+  if (r.error) return end(r.error)
+  id = r.machine; watching = r.watching; over = false
+  if (watching) $("nav").textContent = "All machines are taken, so you're watching somebody else's. Reload in a while for your own."
+  const who = `${location.origin}/ask/${id}/santa`
+  $("lines").textContent = `curl ${who} -d "ADD Mia nice"\ncurl ${who} -d "ADD Bartholomew-Maximilian-Fitzgerald-von-Christmas-the-Third nice"\ncurl ${who} -d "CHECK Mia"`
+  const s = new EventSource("/screen/" + id)
+  s.onmessage = e => {
+    if (e.data[0] == "x") { s.close(); return end("The machine is off.") }
+    chain = chain.then(() => show(e.data)).catch(console.error)
+  }
+  s.onerror = () => { if (s.readyState == 2) end("The machine is off.") }
+}
+function end(why) {
+  over = true
+  g.fillStyle = "#040806"; g.fillRect(0, 0, c.width, c.height)
+  g.fillStyle = "#35c46a"; g.font = "16px ui-monospace, Menlo, monospace"; g.textAlign = "center"
+  g.fillText(why + " Press a key for a new one.", c.width / 2, c.height / 2)
+}
+
+// Keys go out in order, whatever the network does.
+let typed = [], busy
+async function type(...codes) {
+  if (over) return start()
+  if (watching || !id) return
+  typed.push(...codes)
+  if (busy) return
+  busy = true
+  while (typed.length) await post("/keys/" + id, new Uint8Array(typed.splice(0, 200))).catch(() => {})
+  busy = false
+}
+const text = s => type(...[...s].map(x => x == "\n" ? 13 : x.charCodeAt(0)).filter(x => x < 127))
+const special = { Enter: 13, Backspace: 8, Tab: 9, ArrowUp: 17, ArrowDown: 18, PageUp: 16, PageDown: 14 }
+function key(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+  const k = special[e.key] ?? (e.key.length == 1 && e.key.charCodeAt(0) < 127 ? e.key.charCodeAt(0) : 0)
+  if (!k || (e.key == "Tab" && e.shiftKey)) return
+  e.preventDefault(); type(k)
+}
+c.addEventListener("keydown", key)
+$("keys").addEventListener("keydown", key)
+$("keys").addEventListener("input", e => { text(e.target.value); e.target.value = "" })      // phones
+c.addEventListener("click", () => matchMedia("(pointer: coarse)").matches ? $("keys").focus() : c.focus())
+document.addEventListener("paste", e => { if (document.activeElement == c) text(e.clipboardData.getData("text").split("\n")[0]) })
+$("nav").addEventListener("click", e => {
+  const { type: t, show: s } = e.target.dataset
+  if (t) { text(t + "\n"); c.focus() }
+  if (s) { for (const x of ["own", "curl"]) $(x).hidden = x != s || !$(x).hidden; if (!$(s).hidden) $(s).scrollIntoView({ behavior: "smooth" }) }
+})
+$("admit").onclick = async () => {
+  $("say").textContent = "Compiling."
+  const r = await post("/admit/" + id, JSON.stringify({ name: $("name").value, source: $("src").value })).then(r => r.json()).catch(() => ({ error: "The ward doesn't answer." }))
+  $("say").textContent = r.error || `${r.name} is in the last bed. Type its name and a request, like: ${r.name} WISH a train`
+  if (!r.error) { scrollTo({ top: 0, behavior: "smooth" }); c.focus() }
+}
+$("src").value = `#include "bolt.h"
+
+// WISH text     LAST
+static char last[32];
+static int  wishes;
+
+void request(char *line) {
+    char *cmd = word(&line);
+    if (!strcmp(cmd, "WISH")) {
+        char copy[32];
+        strcpy(copy, line);                     // what if it's a long wish?
+        strcpy(last, copy);
+        say("Wish %d noted.", ++wishes);
+    }
+    else if (!strcmp(cmd, "LAST")) say("You wished for %s.", last);
+    else say("Try WISH or LAST.");
+}
+`
+c.focus(); start()
+</script>
+</html>
