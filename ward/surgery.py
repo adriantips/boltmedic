@@ -6,7 +6,7 @@ uses the same list of children the old code did.
 
   surgery.py old.c new.c running.elf out.rx
 """
-import os, re, shutil, struct, subprocess, sys, tempfile
+import os, re, shutil, struct, subprocess, sys, tempfile, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = 0x10000000           # patch k of a patient lives at BASE + k * SLOT
@@ -27,12 +27,18 @@ def tool(name):
     raise RuntimeError(f"{name} is not installed")
 
 
+_few = threading.Semaphore(4)
+
+
 def run(cmd, limit=20):
-    env = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C"}
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=limit, env=env, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise Refused("the compiler took too long")
+    """Compilers eat what strangers wrote, so they get little time, memory and disk, and no environment."""
+    env = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "TMPDIR": tempfile.gettempdir()}
+    box = "ulimit -t 15; ulimit -f 32768; ulimit -v 2000000 2>/dev/null; exec \"$@\""
+    with _few:
+        try:
+            return subprocess.run(["sh", "-c", box, "sh", *cmd], capture_output=True, text=True, errors="replace", timeout=limit, env=env, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise Refused("the compiler took too long")
 
 
 def flags(which="PFLAGS"):
@@ -44,9 +50,11 @@ def check_source(text):
     """Strangers write this. It gets one header and no way to read our files."""
     if len(text) > 32768:
         raise Refused("that's more than 32 KB of source")
-    joined = re.sub(r"\\\s*\n", "", text.replace("??/", "\\"))
+    joined = re.sub(r"\\[ \t]*\r?\n", "", text.replace("??/", "\\"))
+    # comments may hide between # and include, but a comment inside a string isn't one
+    joined = re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?(?:\*/|\Z)', lambda m: " " if m[0][0] == "/" else m[0], joined, flags=re.S)
     for line in joined.splitlines():
-        if re.search(r"(#|%:|\?\?=)\s*(include|include_next|import|embed)\b", line) and not re.fullmatch(r'\s*#\s*include\s*"bolt\.h"\s*(//.*)?', line):
+        if re.search(r"(#|%:|\?\?=)\s*(include|include_next|import|embed)\b", line) and not re.fullmatch(r'\s*#\s*include\s*"bolt\.h"\s*', line):
             raise Refused('only #include "bolt.h" is allowed')
     if re.search(r"\b(__asm__|__asm|asm|_Pragma|__has_include|__has_embed)\b", joined) or re.search(r"(#|%:)\s*pragma", joined) or ".incbin" in joined:
         raise Refused("no assembly and no pragmas")
@@ -57,9 +65,18 @@ def compile_c(src, obj, checked=True):
         text = f.read()
     if checked:
         check_source(text)
-    r = run([tool("clang"), *flags(), "-fno-color-diagnostics", "-ferror-limit=5", f"-I{ROOT}/patients", src, "-o", obj])
+    strict = ["-fno-gnu-inline-asm", "-nostdinc"] if checked else []
+    r = run([tool("clang"), *flags(), *strict, "-MD", "-MF", obj + ".d", "-fno-color-diagnostics", "-ferror-limit=5", f"-I{ROOT}/patients", src, "-o", obj])
     if r.returncode:
         raise Refused("it doesn't compile:\n" + r.stderr.replace(os.path.dirname(src) + "/", "")[:1500])
+    with open(obj + ".d") as f:                 # what did the compiler really open?
+        opened = f.read().replace("\\\n", " ").split(":", 1)[1].split()
+    if not {os.path.basename(p) for p in opened} <= {os.path.basename(src), "bolt.h"}:
+        raise Refused("it reads files it shouldn't")
+    o = Obj(obj)
+    for n in [y["name"] for y in o.sym] + [s["name"] for s in o.sec]:
+        if not re.fullmatch(r"[\w.$-]*", n, re.A):
+            raise Refused("that's a strange name for something")
 
 
 class Obj:

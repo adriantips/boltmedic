@@ -25,8 +25,8 @@
   [hidden] { display: none }
 </style>
 <main>
-  <canvas id="c" width="1024" height="768" tabindex="0" aria-label="The BoltMedic screen"></canvas>
-  <input id="keys" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true" tabindex="-1">
+  <canvas id="c" width="1024" height="768" role="img" aria-label="The BoltMedic screen"></canvas>
+  <input id="keys" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type a command">
   <nav id="nav">
     <button data-type="kill santa">kill santa</button>
     <button data-type="storm">storm</button>
@@ -123,21 +123,20 @@ function key(e) {
   if (!k || (e.key == "Tab" && e.shiftKey)) return
   e.preventDefault(); type(k)
 }
-c.addEventListener("keydown", key)
+const focus = () => $("keys").focus({ preventScroll: true })
 $("keys").addEventListener("keydown", key)
-$("keys").addEventListener("input", e => { text(e.target.value); e.target.value = "" })      // phones
-c.addEventListener("click", () => matchMedia("(pointer: coarse)").matches ? $("keys").focus() : c.focus())
-document.addEventListener("paste", e => { if (document.activeElement == c) text(e.clipboardData.getData("text").split("\n")[0]) })
+$("keys").addEventListener("input", e => { text(e.target.value); e.target.value = "" })      // phones, dictation, paste
+c.addEventListener("click", focus)
 $("nav").addEventListener("click", e => {
   const { type: t, show: s } = e.target.dataset
-  if (t) { text(t + "\n"); c.focus() }
+  if (t) { text(t + "\n"); focus() }
   if (s) { for (const x of ["own", "curl"]) $(x).hidden = x != s || !$(x).hidden; if (!$(s).hidden) $(s).scrollIntoView({ behavior: "smooth" }) }
 })
 $("admit").onclick = async () => {
   $("say").textContent = "Compiling."
   const r = await post("/admit/" + id, JSON.stringify({ name: $("name").value, source: $("src").value })).then(r => r.json()).catch(() => ({ error: "The ward doesn't answer." }))
   $("say").textContent = r.error || `${r.name} is in the last bed. Type its name and a request, like: ${r.name} WISH a train`
-  if (!r.error) { scrollTo({ top: 0, behavior: "smooth" }); c.focus() }
+  if (!r.error) { scrollTo({ top: 0, behavior: "smooth" }); focus() }
 }
 $("src").value = `#include "bolt.h"
 
@@ -157,6 +156,6 @@ void request(char *line) {
     else say("Try WISH or LAST.");
 }
 `
-c.focus(); start()
+focus(); start()
 </script>
 </html>

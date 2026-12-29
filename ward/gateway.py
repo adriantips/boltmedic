@@ -5,7 +5,7 @@ browser, compiles fixes, and answers the surgeon's questions.
 Holds no keys and starts no connections to the internet. The surgeon works in
 another Sprite and calls in on the theatre port.
 """
-import base64, collections, json, mmap, os, queue, re, resource, secrets, shutil, signal, socket, struct, subprocess, sys
+import base64, collections, json, mmap, os, queue, re, secrets, shutil, signal, socket, struct, subprocess, sys
 import tempfile, threading, time, traceback, urllib.request, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -18,6 +18,7 @@ THEATRE_PORT = int(os.environ.get("THEATRE_PORT", "8081"))
 THEATRE_HOST = os.environ.get("THEATRE_HOST", "127.0.0.1")
 BELL = os.environ.get("BELL", "")               # the surgeon's doorbell, e.g. http://bell--brain.sprite.internal/
 MACHINES = int(os.environ.get("MACHINES", "6"))
+EACH = 2                                        # machines per visitor
 PHARMACY = os.environ.get("PHARMACY", "1") != "0"
 QEMU = os.environ.get("QEMU") or shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
 RAM = 64
@@ -36,7 +37,8 @@ def read(path, mode="r"):
 
 
 class Machine:
-    def __init__(self):
+    def __init__(self, owner):
+        self.owner = owner
         self.id = secrets.token_urlsafe(9)
         self.born = self.used = time.time()
         self.dir = tempfile.mkdtemp(prefix="bm", dir="/dev/shm" if os.path.isdir("/dev/shm") else "/tmp")
@@ -482,12 +484,19 @@ class Web(Quiet):
 
     def start(self):
         self.body()
+        who = self.headers.get("Fly-Client-IP") or self.client_address[0]
         with lock:
+            mine = [m for m in machines.values() if m.owner == who]
+            if len(mine) >= EACH:
+                idle = [m for m in mine if not m.viewers]
+                if not idle:
+                    return self.out(200, {"machine": mine[-1].id, "watching": False})
+                idle[0].close()
             if len(machines) >= MACHINES:                       # full: watch somebody else's
                 m = max(machines.values(), key=lambda m: len(m.viewers))
                 return self.out(200, {"machine": m.id, "watching": True})
             try:
-                m = Machine()
+                m = Machine(who)
             except RuntimeError as e:
                 return self.out(503, {"error": str(e)})
             machines[m.id] = m

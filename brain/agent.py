@@ -69,6 +69,9 @@ def think(messages, model, left):
     return r["choices"][0]["message"]
 
 
+last_said = {}              # machine -> model, so the screen hears about each only once
+
+
 def operate(job):
     chart, source = job["chart"], job["source"]
     where = {"machine": job["machine"], "case": chart["case"]}
@@ -94,6 +97,8 @@ def operate(job):
             continue
         if model not in log["models"]:
             log["models"].append(model)
+        if last_said.get(job["machine"]) != model:
+            last_said[job["machine"]] = model
             ward("/say", text=f"  {model.split('/')[-1]} has the chart")
         calls = m.get("tool_calls") or []
         messages.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})

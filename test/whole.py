@@ -68,6 +68,9 @@ try:
     check(f"and gets healed too: {text}", code == 200 and text.startswith("Noted a train that"), (code, text))
     check("but no pull request", len(fakes.pulls) == 8)
     for name, evil in {"reads our files": '#include "/etc/passwd"', "hides it": '#inc\\\nlude "/etc/passwd"', "digraph": '%:include "/etc/passwd"', "macro include": '#define X "/etc/passwd"\n#include X',
+                       "comment in between": '# /* hi */ include "/etc/passwd"', "comment after a string": 'char *a = "/*";\n#include "/etc/passwd"\nchar *b = "*/";',
+                       "pasted assembly": '#define C(a,b) a##b\nvoid f(void) { C(__as,m__)("hlt"); }', "a strange name": '#define C(a,b) a##b\nint x C(__as,m__)("a } INCLUDE /etc/passwd") = 1;',
+                       "a strange section": '__attribute__((section(".text.x) } INCLUDE /etc/passwd"))) void f(void) { }', "a huge program": 'char x[1 << 30] = { 1 };',
                        "assembly": 'void request(char *l) { __asm__("hlt"); }', "incbin": '__asm__(".incbin \\"/etc/passwd\\"");'}.items():
         code, text = post(f"/admit/{m}", json.dumps({"name": "evil", "source": '#include "bolt.h"\n' + evil + "\nvoid request(char *l) { say(l); }\n"}))
         check(f"refused: {name}", code == 400, text)
