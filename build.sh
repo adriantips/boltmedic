@@ -1,9 +1,11 @@
 #!/bin/bash
-# Builds build/boltmedic.img. Needs clang, ld.lld, llvm-objcopy, nasm, python3.
+# Builds build/boltmedic.img, the small one for emulators. Needs clang, ld.lld, llvm-objcopy, nasm, python3.
+#   ./build.sh pc    build/boltmedic-pc.img, with network cards, Wi-Fi and USB, for a real PC. Also needs lld-link.
 set -e
 cd "$(dirname "$0")"
 [ -n "$TOOLS" ] && export PATH="$TOOLS:$PATH"
-K=vendor/boltkernel O=build
+K=vendor/boltkernel O=build PC=
+[ "$1" = pc ] && PC=1 O=build/pc${WARD_ROOT:+-test} IMG=build/boltmedic-pc${WARD_ROOT:+-test}.img
 mkdir -p $O/k $O/p $O/rx
 
 CF=(--target=x86_64-elf -ffreestanding -fno-pic -fno-pie -mcmodel=kernel -mno-red-zone -msse -msse2 -mno-mmx -mno-80387
@@ -15,6 +17,8 @@ source patients/flags.sh
 clang "${RTFLAGS[@]}" -Ipatients patients/rt.c -o $O/p/rt.o
 PATIENTS=(santa cocoa sleigh elves cards lights gifts letters)
 for p in "${PATIENTS[@]}"; do
+    # The ward sews on the very bytes a PC runs, so those are the ones it compiled itself
+    [ $PC ] && { cp pc/patients/$p.elf $O/p/; llvm-objcopy --strip-debug $O/p/$p.elf $O/p/$p.bin; continue; }
     clang "${PFLAGS[@]}" -Ipatients patients/$p.c -o $O/p/$p.o
     ld.lld -m elf_x86_64 -T patients/patient.ld --defsym=dummy=0 -o $O/p/$p.elf $O/p/rt.o $O/p/$p.o
     llvm-objcopy --strip-debug $O/p/$p.elf $O/p/$p.bin
@@ -38,6 +42,13 @@ echo "[3/4] kernel"
     for p in "${PATIENTS[@]}"; do echo "dq n_$p, p_$p, e_$p"; done; echo 'dq 0, 0, 0'
     echo 'builtin_rx:'
     for p in "${RX[@]}"; do echo "dq n_$p, x_$p, y_$p"; done; echo 'dq 0, 0, 0'
+    if [ $PC ]; then
+        echo 'global fw_pack, fw_pack_end, roots, medic_build'
+        echo 'align 16'; echo 'fw_pack: incbin "vendor/thunder/firmware/wifi.pack"'; echo 'fw_pack_end:'
+        n=0; for r in medic/net/roots/*.der $WARD_ROOT; do printf 'r%d: incbin "%s"\nR%d:\n' $n $r $n; n=$((n + 1)); done
+        echo 'align 8'; echo 'roots:'; for ((i = 0; i < n; i++)); do echo "dq r$i, R$i"; done; echo 'dq 0, 0'
+        echo "medic_build: db \"$(python3 ward/pc.py)\", 0"
+    fi
 } > $O/k/blobs.asm
 nasm -f elf64 $O/k/blobs.asm -o $O/k/blobs.o
 nasm -f bin $K/boot/stage1.asm -o $O/stage1.bin
@@ -55,12 +66,35 @@ for c in "${SRC[@]}" medic/*.c; do
     o=$O/k/$(basename "${c%.c}").o; [[ $c == medic/* ]] && o=$O/k/m_$(basename "${c%.c}").o
     clang "${CF[@]}" "$c" -o "$o" & OBJ+=("$o")
 done
+if [ $PC ]; then
+    T=vendor/thunder
+    NF=("${CF[@]/-msse2/-mgeneral-regs-only}" -fno-strict-aliasing -Wno-unused-parameter -Wno-misleading-indentation -Wno-unused-function
+        -Imedic/net -I$T/include -I$T/kernel -I$T/drivers -DBUILT=$(date +%Y%m%d) $WARD_FLAGS)
+    # so the tick from the CPU can say how fast it is
+    sed 's/^static uint64_t g_tsc_per_us/uint64_t g_tsc_per_us/; s/^static int      g_calibrated/int g_calibrated/; s/^static uint64_t g_base/uint64_t g_base/' $K/kernel/timeout.c > $O/k/timeout.c
+    clang "${CF[@]}" $O/k/timeout.c -o $O/k/timeout.o
+    clang "${CF[@]}" $K/mm/kheap.c -o $O/k/kheap.o & OBJ+=($O/k/kheap.o)
+    for c in $WARD_EXTRA medic/net/*.c $T/kernel/*.c $T/net/*.c $T/drivers/*.c; do
+        n=$(basename "${c%.c}"); [ $n = xhci ] && continue
+        if [ $n = usb ]; then for i in 0 1 2 3; do clang "${NF[@]}" -DNTH=$i $c -o $O/k/n_usb$i.o & OBJ+=($O/k/n_usb$i.o); done; continue; fi
+        clang "${NF[@]}" $c -o $O/k/n_$n.o & OBJ+=($O/k/n_$n.o)
+    done
+fi
 wait
 ld.lld -m elf_x86_64 -T $K/linker.ld --gc-sections -o $O/kernel.elf "${OBJ[@]}"
 llvm-objcopy -O binary $O/kernel.elf $O/kernel.bin
 
 echo "[4/4] disk image"
 SIZE=$(wc -c < $O/kernel.bin | tr -d ' ')
+if [ $PC ]; then
+    clang --target=x86_64-unknown-windows -ffreestanding -fno-stack-protector -fshort-wchar -mno-red-zone -mno-sse -mno-mmx -mno-80387 -Wall -Wextra -O2 \
+        -DKERNEL_BIN="\"$O/kernel.bin\"" -c pc/uefi.c -o $O/k/uefi.obj
+    lld-link -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$O/BOOTX64.EFI $O/k/uefi.obj
+    python3 pc/image.py $O $IMG
+    python3 $K/mkboothdr.py $IMG 34 "$SIZE" > /dev/null
+    echo "OK: $IMG, kernel $((SIZE / 1024)) KB"
+    exit
+fi
 python3 - $O <<'PY'
 import sys
 o = sys.argv[1]

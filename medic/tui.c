@@ -22,6 +22,7 @@ static int nlines, scroll;
 static char    input[120], old[8][120];
 static int     ilen, nold, back;
 static uint64_t last_ekg;
+static const char *secret; static void (*secret_to)(const char *);
 
 // ---- the log
 void say(uint8_t colour, const char *f, ...) {
@@ -76,7 +77,7 @@ static void header(void) {
     scr_text(x, 1, ON(K_WHITE), "medic");
     char b[80];
     uint64_t s = ms() / 1000;
-    int n = snprintf(b, sizeof b, "%s   up %lu:%02lu:%02lu", brain_linked ? "surgeon on the line" : wire_up() ? "surgeon away" : "offline",
+    int n = snprintf(b, sizeof b, "%s   up %lu:%02lu:%02lu", brain_linked ? "surgeon on the line" : wire_up() ? "surgeon away" : net_note ? net_note() : "offline",
                      (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
     scr_text(COLS - LEFT - n, 1, ON(K_DIM), "%s", b);
 }
@@ -133,7 +134,9 @@ static void console(void) {
             scr_put(LEFT + x, y, (uint8_t)lines[(first + i) % LINES].t[x], ON(lines[(first + i) % LINES].c));
     if (scroll) return;
     scr_put(LEFT, y, '>', ON(K_GOLD));
-    int x = scr_text(LEFT + 2, y, ON(K_WHITE), "%s", input);
+    int x = LEFT + 2;
+    if (secret) { x = scr_text(x, y, ON(K_GOLD), "%s: ", secret); for (int i = 0; i < ilen; i++) scr_put(x++, y, G_DOT, ON(K_WHITE)); }
+    else x = scr_text(x, y, ON(K_WHITE), "%s", input);
     if (ms() / 400 % 2) scr_put(x, y, G_FULL, ON(K_GREEN));
 }
 
@@ -147,8 +150,19 @@ void tui_frame(void) {
 }
 
 // ---- typing
+void tui_secret(const char *what, void (*done)(const char *)) { secret = what; secret_to = done; ilen = 0; input[0] = 0; }
+static void secret_key(int c) {
+    if (c == '\r' || c == '\n' || c == 27) {
+        char l[120]; strcpy(l, input); memset(input, 0, sizeof input); ilen = 0; secret = 0;
+        if (c != 27) secret_to(l); else say(K_GREY, "Never mind, then.");
+        memset(l, 0, sizeof l); __asm__ volatile("" :: "r"(l) : "memory");
+    }
+    else if ((c == '\b' || c == 0x7F) && ilen) input[--ilen] = 0;
+    else if (c >= 32 && c < 127 && ilen < 64) { input[ilen++] = (char)c; input[ilen] = 0; }
+}
 void tui_key(int c) {
     if (in_intro) { tui_skip = 1; return; }
+    if (secret) { secret_key(c); return; }
     switch (c) {
     case '\r': case '\n': {
         if (!ilen) return;

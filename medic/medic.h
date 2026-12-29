@@ -89,6 +89,7 @@ typedef struct {
     uint8_t  ekg[40]; uint8_t ekg_q[32]; int ekg_n;
     uint64_t takeover_us;
     int      npatch;
+    char     how[12];               // who made each of them, 1 the surgeon and 2 the pharmacy
     struct swap swaps[PATCH_FUNCS]; int nswap;      // what the newest patch replaced
 } patient_t;
 
@@ -168,12 +169,27 @@ void tui_key(int c);
 void say(uint8_t colour, const char *fmt, ...);
 void log_clear(void);
 void shell_line(char *line);
+void tui_secret(const char *what, void (*done)(const char *));   // the next line is nobody's business
 void ekg_beat(patient_t *p, int crashed);
 
 uint32_t hash(const void *b, uint32_t n);
 
+// ---- net/: only there in the build for real PCs
+#define MAYBE __attribute__((weak))
+struct bootinfo;
+MAYBE void pc_clock(struct bootinfo *bi);
+MAYBE void net_start(void);
+MAYBE void net_step(void);
+MAYBE int  net_shell(const char *cmd, char *rest);
+MAYBE int  net_hope(void);                  // somebody may pick up any moment
+MAYBE const char *net_note(void);
+MAYBE int  line_up(void);                   // 0, or which call this is
+MAYBE int  line_get(void);
+MAYBE void line_put(const void *b, uint32_t n);
+
 // ---- clock.c
 void     clock_poll(void);
 int      clock_good(void);
+uint64_t clock_hz(void);
 uint64_t ms(void);
 uint64_t us_since(uint64_t tsc);

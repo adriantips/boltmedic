@@ -20,6 +20,7 @@ static int second(void) {
 void clock_poll(void) {
     static int now = -1;
     int s = second();
+    if (!hz && pit_ticks() > 9000 && tsc_hz()) { ms(); last = rdtsc(); hz = tsc_hz(); }     // that clock is dead
     if (s < 0 || s == now) return;
     uint64_t t = rdtsc();
     if (now >= 0 && sec0 < 0) { sec0 = s; tsc0 = t; secs = 0; }
@@ -47,3 +48,4 @@ uint64_t ms(void) {                             // since boot, and never backwar
     return whole;
 }
 int clock_good(void) { return hz != 0; }
+uint64_t clock_hz(void) { return hz; }

@@ -33,6 +33,7 @@ static void help(void) {
         { "stress 100",       "kill everybody 100 times and count the pages" },
         { "matrix  clear  about", "" },
     };
+    if (net_shell) say(K_GREEN, "  %-22s%s", "wifi  net", "get on a network, and see how that's going");
     for (unsigned i = 0; i < sizeof t / sizeof *t; i++) say(K_GREEN, "  %-22s%s", t[i][0], t[i][1]);
 }
 
@@ -90,7 +91,7 @@ void shell_line(char *line) {
     else if (!strcmp(cmd, "status")) {
         say(K_GREEN, "  %u answers, %u crashes, 0 restarts, %u cured", total_served, total_crashes, total_cured);
         say(K_GREEN, "  %lu KB free, %d lives in use, surgeon %s, up %lu ms", (unsigned long)(pages_free() * 4), lives_used(),
-            brain_linked ? "on the line" : wire_up() ? "away" : "unreachable", (unsigned long)ms());
+            brain_linked ? "on the line" : wire_up() ? "away" : net_hope && net_hope() ? "on call" : "unreachable", (unsigned long)ms());
     }
     else if (!strcmp(cmd, "stress")) { int n = atoi(cut(&rest)); stress(n < 1 ? 10 : n > 2000 ? 2000 : n); }
     else if (!strcmp(cmd, "admit")) say(K_GREEN, wire_up() ? "Paste your C under the screen." : "Only on the web page.");
@@ -101,5 +102,6 @@ void shell_line(char *line) {
         say(K_GREEN, "A program is cloned before every request. When one kills it, the clone takes over.");
         say(K_GREEN, "An agent writes the fix, 2000 broken requests test it, and it goes in while the program runs.");
     }
+    else if (net_shell && net_shell(cmd, rest)) { }
     else say(K_ROSE, "I don't know \"%s\". Try help.", cmd);
 }

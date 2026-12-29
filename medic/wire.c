@@ -1,9 +1,10 @@
-// The line to the ward: COM2, framed as  B0 17 type len24 payload.
-// No COM2, no ward: everything else still works.
+// The line to the ward, framed as  B0 17 type len24 payload. In an emulator that's COM2,
+// on a real PC it's the internet. No line, no ward: everything else still works.
 #include "medic.h"
 #include "io.h"
 #include "string.h"
 #include <stdarg.h>
+#include <stdio.h>
 
 #define COM2 0x2F8
 #define RING (1u << 16)
@@ -12,6 +13,7 @@
 static uint8_t ring[RING];
 static volatile uint32_t rh, rt;
 static int port, up;
+static int call;                        // which call over the internet this is, 0 for COM2
 
 static void on_wire(struct registers *r) {
     (void)r;
@@ -39,9 +41,9 @@ static void out(uint8_t c) {
 
 void wire_send(char type, const void *b, uint32_t n) {
     if (!up) return;
-    const uint8_t *p = b;
-    out(0xB0); out(0x17); out((uint8_t)type);
-    out((uint8_t)n); out((uint8_t)(n >> 8)); out((uint8_t)(n >> 16));
+    const uint8_t *p = b, h[6] = { 0xB0, 0x17, (uint8_t)type, (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16) };
+    if (call) { line_put(h, 6); line_put(b, n); return; }
+    for (int i = 0; i < 6; i++) out(h[i]);
     while (n--) out(*p++);
 }
 
@@ -91,13 +93,26 @@ static int      hn;
 
 static uint32_t le32(const uint8_t *b) { uint32_t v; memcpy(&v, b, 4); return v; }
 
+MAYBE void crypto_rand_bytes(void *b, uint32_t n);
+// The ward can't look into our memory from there, but it has to know what it's sewing on.
+static void who_we_are(void) {
+    extern const char medic_build[] MAYBE; static uint8_t id[16]; static char hex[33], f[256];
+    if (!hex[0]) { crypto_rand_bytes(id, 16); for (int i = 0; i < 16; i++) snprintf(hex + i * 2, 3, "%02x", id[i]); }
+    int k = 0;
+    for (int i = 0; i < MAX_PATIENTS; i++) if (patients[i].used && patients[i].builtin)
+        k += snprintf(f + k, sizeof f - (size_t)k, "%s\"%s\":\"%s\"", k ? "," : "", patients[i].name, patients[i].npatch < (int)sizeof patients[i].how ? patients[i].how : "x");
+    wire_json('H', "{\"version\":%J,\"pc\":%J,\"build\":%J,\"fixes\":{%s}}", MEDIC_VERSION, hex, medic_build, f);
+}
+
 static void frame(char type, uint8_t *b, uint32_t n) {
     static char line[256];
+    if (call && !strchr("PMTBGS", type)) return;        // nobody types here from far away
     if (!up) {                                          // not a word until somebody listens
         up = 1;
+        if (call) who_we_are();
         uint64_t c, f, p;                               // even the browser's font comes from here
         scr_where(&c, &f, &p);
-        wire_json('H', "{\"version\":%J,\"cols\":%d,\"rows\":%d,\"cells\":%u,\"font\":%u,\"palette\":%u}",
+        if (!call) wire_json('H', "{\"version\":%J,\"cols\":%d,\"rows\":%d,\"cells\":%u,\"font\":%u,\"palette\":%u}",
                   MEDIC_VERSION, COLS, ROWS, c, f, p);
     }
     switch (type) {
@@ -164,19 +179,31 @@ static void frame(char type, uint8_t *b, uint32_t n) {
     }
 }
 
+static void feed(uint8_t c) {
+    if (hn < 6) {
+        if ((hn == 0 && c != 0xB0) || (hn == 1 && c != 0x17)) { hn = 0; return; }
+        head[hn++] = c;
+        if (hn < 6) return;
+        need = head[3] | (uint32_t)head[4] << 8 | (uint32_t)head[5] << 16;
+        rn = 0;
+        if (need > RXMAX - 1) { hn = 0; return; }
+    } else rx[rn++] = c;
+    if (rn == need) { hn = 0; rx[rn] = 0; frame((char)head[2], rx, need); }
+}
+
 void wire_poll(void) {
-    if (!port) return;
-    while (rh != rt) {
+    if (line_up && (call || !up)) {
+        int now = line_up();
+        if (now != call) {                              // they hung up, or it's a new call. Open cases get told again
+            call = now; up = 0; hn = 0; brain_linked = 0;
+            for (int i = 0; i < MAX_CASES; i++) cases[i].sent = 0;
+        }
+        for (int c; call && (c = line_get()) >= 0; ) feed((uint8_t)c);
+        if (call) return;
+    }
+    while (port && rh != rt) {
         uint8_t c = ring[rh++ % RING];
         if (rt - rh == RING - 1) { cli(); on_wire(0); sti(); }     // room again
-        if (hn < 6) {
-            if ((hn == 0 && c != 0xB0) || (hn == 1 && c != 0x17)) { hn = 0; continue; }
-            head[hn++] = c;
-            if (hn < 6) continue;
-            need = head[3] | (uint32_t)head[4] << 8 | (uint32_t)head[5] << 16;
-            rn = 0;
-            if (need > RXMAX - 1) { hn = 0; continue; }
-        } else rx[rn++] = c;
-        if (rn == need) { hn = 0; rx[rn] = 0; frame((char)head[2], rx, need); }
+        feed(c);
     }
 }

@@ -477,6 +477,7 @@ static void operate(void) {             // it passed everything
     int k = c->tries - 1 < 7 ? c->tries - 1 : 7;
     c->fix[k].ok = 1;
     snprintf(c->fix[k].why, sizeof c->fix[k].why, "survived %d mutations", MUTANTS);
+    if (p->npatch < (int)sizeof p->how - 1) p->how[p->npatch] = (char)('0' + c->source);
     p->fixes++; p->npatch++; total_cured++;
     memcpy(p->swaps, tr.rx.fun, sizeof p->swaps); p->nswap = (int)tr.rx.nfun;
     for (int i = 0; i < MAX_CASES; i++) if (cases[i].state == C_WAITING && cases[i].pt == p) cases[i].recheck = 1;
@@ -609,7 +610,7 @@ int cases_step(void) {
         }
         if (c->hopeless) { const char *w = c->hopeless; c->hopeless = 0; case_last_resort(c, w); }
         else if (age > CASE_LIMIT) case_last_resort(c, "it took too long");
-        else if (!brain_linked && age > NO_SURGEON) case_last_resort(c, "nobody's on the line");
+        else if (!brain_linked && age > (net_hope && net_hope() ? 20000 : NO_SURGEON)) case_last_resort(c, "nobody's on the line");
     }
     if (tr.c) { trial_step(); busy = 1; }
     return busy;
