@@ -303,13 +303,17 @@ class Bell(BaseHTTPRequestHandler):
                 callers -= 1
 
 
+door = threading.Lock()                         # one of them waits at the door, the others sit down
+
+
 def worker():
     while True:
-        with awake:
-            while not callers:
-                awake.wait()
         try:
-            job = call(WARD + "/next", {"wait": 20}, timeout=40)
+            with door:
+                with awake:
+                    while not callers:
+                        awake.wait()
+                job = call(WARD + "/next", {"wait": 20}, timeout=40)
             if job:
                 job["chart"]["raw_frames"] = [{"in": f.split("  ")[0]} for f in job["chart"]["frames"]]
                 operate(job)
