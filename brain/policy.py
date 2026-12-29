@@ -122,7 +122,9 @@ def pull_request_text(chart, verdict, why, tries):
 
 {fence(chr(10).join(plain(f, 100) for f in chart['frames'][:8]))}
 
-**The fix**, in the surgeon's words: {plain(why, 400)}
+**The fix**, in the surgeon's words
+
+{fence(plain(why, 400))}
 
 **What it had to survive** (attempt {tries})
 
