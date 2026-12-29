@@ -210,6 +210,8 @@ class Machine:
             machines.pop(self.id, None)
             for q in self.viewers:
                 q.put(None)
+            for q in self.waiting.values():             # nobody gets left on hold
+                q.put({"status": 503, "reply": "The machine was switched off."})
         self.p.kill()
         self.p.wait()
         try:
@@ -277,7 +279,7 @@ def janitor():
         now = time.time()
         with lock:
             crowded = len(machines) >= MACHINES
-            old = [m for m in machines.values() if (not m.viewers and now - m.used > AWAY) or now - m.used > FORGOTTEN or (crowded and now - m.born > OLDEST)
+            old = [m for m in machines.values() if (not m.viewers and not m.waiting and now - m.used > AWAY) or now - m.used > FORGOTTEN or (crowded and now - m.born > OLDEST)
                    or m.p.poll() is not None]
         for m in old:
             m.close()

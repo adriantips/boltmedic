@@ -5,7 +5,7 @@ the chart of whoever crashed, and proposes fixes until one survives.
 Its model and GitHub are Sprites connectors, so there are no keys in here to steal.
 It never compiles or runs anything: the ward does that, and the ward has no connectors.
 """
-import base64, json, os, sys, threading, time, traceback, urllib.error, urllib.request
+import base64, json, os, random, sys, threading, time, traceback, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -60,9 +60,25 @@ def call(url, body=None, method=None, timeout=60):
         return json.loads(b) if b else None
 
 
-def think(messages, model, left):
-    r = call(MODEL_URL + "/chat/completions", {"model": model, "messages": messages, "tools": TOOLS, "temperature": 0.2, "max_tokens": 4000,
-                                               "usage": {"include": True}}, timeout=max(8, min(left, 45)))
+def rung(failed):
+    """Gut feeling first: it takes a second, and the trials catch it when it's wrong. Then the same
+    model thinks it over, then somebody else has a look."""
+    if failed == 0:
+        return MODELS[0], {"enabled": False}, 2500
+    n = failed // 2
+    return (MODELS[n], {"effort": "low"}, 6000) if n < len(MODELS) else (None, None, 0)
+
+
+def think(messages, model, reasoning, most, left):
+    body = {"model": model, "messages": messages, "tools": TOOLS, "temperature": 0.2, "max_tokens": most, "reasoning": reasoning, "usage": {"include": True}}
+    for again in (1, 2, 4, 0):
+        try:
+            r = call(MODEL_URL + "/chat/completions", body, timeout=max(8, min(left, 40)))
+            break
+        except urllib.error.HTTPError as e:             # too busy, or too many calls at once for the credit
+            if not again or e.code not in (402, 429, 500, 502, 503, 504):
+                raise
+            time.sleep(again * (0.5 + random.random()))
     if "choices" not in r:
         raise RuntimeError(str(r.get("error", r))[:200])
     policy.spend(float((r.get("usage") or {}).get("cost") or 0.002))
@@ -76,7 +92,7 @@ def operate(job):
     chart, source = job["chart"], job["source"]
     where = {"machine": job["machine"], "case": chart["case"]}
     ward = lambda path, timeout=30, **more: call(WARD + path, {**where, **more}, timeout=timeout)
-    began, tries, failed = time.time(), 0, 0
+    began, tries, failed, quiet = time.time(), 0, 0, 0
     log = {"patient": chart["patient"], "fault": chart["fault"], "models": [], "tries": [], "fixed": False}
     facts = {k: chart[k] for k in ("patient", "fault", "words", "address", "write", "request", "frames", "rip", "rsp", "rbp", "rax", "rcx", "rdx", "rsi", "rdi")}
     messages = [{"role": "system", "content": SYSTEM},
@@ -86,14 +102,17 @@ def operate(job):
         left = policy.SECONDS - (time.time() - began)
         if left < 5 or tries >= policy.TRIES or not policy.open_for_business():
             break
-        model = MODELS[min(failed // 2, len(MODELS) - 1)]               # two misses, then somebody else has a look
+        if quiet == 4:                                  # all looking, no fixing
+            failed, quiet = failed + 1, 0
+        model, reasoning, most = rung(failed)
+        if not model:
+            break
+        quiet += 1
         try:
-            m = think(messages, model, left)
+            m = think(messages, model, reasoning, most, left)
         except Exception as e:
             print("model:", model, repr(e)[:200], flush=True)
-            failed = (failed // 2 + 1) * 2
-            if failed // 2 >= len(MODELS):
-                break
+            failed, quiet = failed + 1 if failed == 0 else (failed // 2 + 1) * 2, 0
             continue
         if model not in log["models"]:
             log["models"].append(model)
@@ -113,7 +132,7 @@ def operate(job):
                     if tries >= policy.TRIES:
                         raise ValueError("no tries left")
                     new = policy.apply_edits(source, a["edits"])
-                    tries += 1
+                    tries, quiet = tries + 1, 0
                     v = ward("/try", timeout=80, label=policy.plain(a["label"], 60), source=new)
                     log["tries"].append({"label": a["label"], "ok": v["ok"], "why": v.get("why"), "model": model})
                     if v["ok"]:
