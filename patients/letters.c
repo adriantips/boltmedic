@@ -13,7 +13,8 @@ static void keep(int n, const char *text) {
     if (n <= 0 || n > 900) { say("That's no length for a letter."); return; }
     char *copy = malloc((size_t)n + 1);
     if (!copy) { say("The mailbag is full."); return; }
-    strcpy(copy, text);
+    strncpy(copy, text, (size_t)n);
+    copy[n] = '\0';
     free(letter);
     letter = copy;
     length = n;
