@@ -6,9 +6,11 @@ Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment be
 
 ![eight programs crashing and coming back](docs/storm.png)
 
+**This is a real operating system, not a web page that looks like one.** There's no Linux under it. It boots from a 2 MB disk image with its own kernel, and it works on my PC. The page streams the screen of one that's running in QEMU on a Sprite, and every visitor gets their own.
+
 Everything here was written during Hack-mas except [boltkernel](https://github.com/adriantips/boltkernel), my own small kernel from before the event, which sits unchanged in `vendor/` ([more on that](#what-was-here-before-hack-mas)).
 
-It's a small operating system that treats programs as patients. When one crashes, a copy from just before takes its place, with its memory intact, and everyone else's requests carry on. Meanwhile an agent on a Fly Sprite reads the chart and writes a fix. Plain code puts that fix through 2,000 broken requests. If it survives, it goes into the living program, and whoever sent the deadly request gets a real answer.
+It treats programs as patients. When one crashes, a copy from just before takes its place, with its memory intact, and everyone else's requests carry on. Meanwhile an agent on a Fly Sprite reads the chart and writes a fix. Plain code puts that fix through 2,000 broken requests. If it survives, it goes into the living program, and whoever sent the deadly request gets a real answer.
 
 Try `kill santa`. Santa keeps his list in memory, so ask him afterwards whether he forgot anyone.
 
@@ -73,7 +75,7 @@ That's the medic alone. With nobody on the line it uses the fixes it already kno
 python3 test/whole.py play
 ```
 
-The image also boots from a USB stick, on a PC that still has legacy BIOS boot. So far that's only been tried in QEMU.
+The image also boots on a real PC that still has legacy BIOS boot, from a USB stick for example. There it's on its own, so it heals with the fixes it already knows.
 
 `test/boot.py` boots it six ways, `test/kernel.py` tries to break the kernel, `test/whole.py` runs every patient through the whole thing, and `test/exam.py` gives a real model twelve bugs. `deploy/deploy.sh` sets up both Sprites.
 
