@@ -32,7 +32,7 @@ A connector trusts the whole Sprite it's given to. You can paste your own C into
 | **ward** | the machines, the compiler, the web page | none | blocked |
 | **brain** | the surgeon | OpenRouter, GitHub | yes |
 
-There's a fuse too. Everything here lives on free credit, so the ward adds up what being awake costs and closes for the day at 40 cents.
+There's a fuse too. Fly's free credit is $5 a month, so the ward adds up what being awake costs and closes for the day at 40 cents.
 
 The two Sprites only meet through two service grants: the ward may ring the surgeon's bell, and the surgeon may call the operating theatre. The bell also wakes the surgeon up. Nobody around, nobody awake.
 
@@ -50,13 +50,13 @@ Measured in QEMU without hardware acceleration, on a Mac.
 - Cloning a program takes 71 µs. Taking over after a crash takes 72 µs. That's the average over 8,000 deaths, with no page lost.
 - It boots in about 65 ms, then shows off for four seconds.
 
-And on Fly, where it runs on nothing but free models from OpenRouter (Nemotron 3.5 Super VL goes first):
+And on Fly, with real models through the OpenRouter connector:
 
-- `test/exam.py` has twelve bugs, all written by me. It healed eleven, most of them in 5 to 15 seconds. The three that needed more thought took about a minute, and one of those is the one it gave up on.
-- Nine bad fixes never got in. Two leaked raw memory into an answer, two didn't compile, and five still crashed.
-- DeepSeek V4.1 Flash, which isn't free, healed all twelve twice in a row, in about 3 seconds each. `MODELS` and `PAID=1` switch it on.
+- `test/exam.py` has twelve bugs, all written by me. DeepSeek V4.1 Flash healed all twelve, three runs in a row, in 1.2 to 8.6 seconds each. One whole run costs less than a cent.
+- The free models that step in behind it (Nemotron 3.5 Super VL goes first) healed eleven. Most took 5 to 15 seconds, the hard ones about a minute.
+- The free models had nine bad fixes thrown out, DeepSeek one. Three leaked raw memory into an answer, two didn't compile, and five still crashed.
 
-Free means 50 model calls a day. When they run low, the surgeon reaches for its notes: fixes of its own that already survived the trials, for exactly this bug in exactly this source. They go through the trials again anyway, and the screen says "from its notes".
+It may spend 15 cents a day. When that's gone the free models take over, 50 calls a day. When those are gone too, the surgeon reaches for its notes: fixes of its own that already survived the trials, for exactly this bug in exactly this source. They go through the trials again anyway, and the screen says "from its notes".
 
 ## Run it
 
