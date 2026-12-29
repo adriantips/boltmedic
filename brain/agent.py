@@ -17,8 +17,8 @@ HOST = os.environ.get("BELL_HOST", "127.0.0.1")
 MODEL_URL = os.environ.get("MODEL_URL", "")             # the OpenRouter connector, up to and including /v1
 GITHUB_URL = os.environ.get("GITHUB_URL", "")           # the GitHub connector
 REPO = os.environ.get("REPO", "")                       # owner/name
-# model=how hard it may think. Each gets two goes: gut feeling first, the trials catch it when it's wrong.
-MODELS = [m.split("=") for m in os.environ.get("MODELS", "nvidia/nemotron-3.5-super-vl:free=off,nvidia/nemotron-3.5-lightning:free=off,openrouter/free=low").split(",")]
+# model=how hard it may think. The ones that cost money sit out unless PAID=1, and once the day's few cents are gone. Each gets two goes: gut feeling first, the trials catch it when it's wrong.
+MODELS = [m.split("=") for m in os.environ.get("MODELS", "deepseek/deepseek-v4.1-flash-1214=off,deepseek/deepseek-v4.1-flash-1214=low,nvidia/nemotron-3.5-super-vl:free=off,nvidia/nemotron-3.5-lightning:free=off,openrouter/free=low").split(",")]
 WORKERS = int(os.environ.get("WORKERS", "12"))
 HEADERS = {"Content-Type": "application/json"}
 
@@ -63,18 +63,21 @@ def call(url, body=None, method=None, timeout=60):
 def think(messages, model, how, left):
     body = {"model": model, "messages": messages, "tools": TOOLS, "temperature": 0.2, "max_tokens": 2500 if how == "off" else 6000,
             "reasoning": {"enabled": False} if how == "off" else {"effort": how}, "usage": {"include": True}}
-    if os.environ.get("PAID") != "1":
+    if policy.free(model):
         body["provider"] = {"max_price": {"prompt": 0, "completion": 0}}
     for again in (1, 2, 3, 0):
         try:
-            calls.used()
+            if policy.free(model):
+                calls.used()
             r = call(MODEL_URL + "/chat/completions", body, timeout=max(8, min(left, 15 if how == "off" else 30)))
             break
         except urllib.error.HTTPError as e:             # free models are popular
             text = e.read().decode(errors="replace")
             if "per-day" in text or "per day" in text:
                 calls.gone()
-            if not again or e.code not in (402, 429, 500, 502, 503, 504) or not calls.left():
+            if not policy.free(model) and e.code in (401, 402, 403) and "in_flight" not in text:
+                purse.shut = time.time() + 600          # no credit, or over the key's limit
+            if not again or e.code not in (402, 429, 500, 502, 503, 504) or not usable(model):
                 raise RuntimeError(f"{e.code} {text[:160]}")
             time.sleep(again * (0.5 + random.random()))
     if "choices" not in r:
@@ -107,7 +110,19 @@ class Calls:
             self.n, self.asked = 0, time.time()
 
 
-calls = Calls()
+class Purse:
+    shut = 0
+
+
+calls, purse = Calls(), Purse()
+
+
+def usable(model, spare=0):
+    if policy.free(model):
+        return calls.left() > spare
+    return os.environ.get("PAID") == "1" and policy.money_left() and time.time() > purse.shut
+
+
 last_said = {}              # machine -> model, so the screen hears about each only once
 
 
@@ -139,22 +154,25 @@ def operate(job):
 
     for turn in range(policy.TURNS):
         left = policy.SECONDS - (time.time() - began)
-        if left < 5 or tries >= policy.TRIES or not policy.open_for_business():
+        if left < 5 or tries >= policy.TRIES:
             break
-        if known and (calls.left() <= enough or failed > 1 or time.time() - began > 12):
+        while failed // 2 < len(MODELS) and not usable(MODELS[failed // 2][0], enough):
+            failed, quiet = (failed // 2 + 1) * 2, 0
+        gone = failed // 2 >= len(MODELS)
+        if known and (gone or tries > 1 or time.time() - began > 12):
             try:
                 if operate_with(known["source"], "from its notes: " + known["label"], known["why"], "notes")["ok"]:
                     return log
             except urllib.error.HTTPError:
                 break
             known = None
-        if not calls.left():
-            ward("/say", text="  the free AI calls for today are used up")
+        if gone:
+            if not log["models"]:
+                ward("/say", text="  the AI calls for today are used up")
             break
         if quiet == 4:                                  # all looking, no fixing
             failed, quiet = failed + 1, 0
-        if failed // 2 >= len(MODELS):
-            break
+            continue
         model, how = MODELS[failed // 2]
         quiet += 1
         try:
@@ -275,7 +293,7 @@ class Bell(BaseHTTPRequestHandler):
             awake.notify_all()
         try:
             while True:
-                self.wfile.write(json.dumps({"open": policy.open_for_business()}).encode() + b"\n")
+                self.wfile.write(json.dumps({"open": True}).encode() + b"\n")
                 self.wfile.flush()
                 time.sleep(8)
         except OSError:
@@ -301,9 +319,6 @@ def worker():
 
 
 if __name__ == "__main__":
-    for model, _ in MODELS:
-        if not policy.affordable(model):
-            sys.exit(f"{model} costs money. PAID=1 if that's all right.")
     for _ in range(WORKERS):
         threading.Thread(target=worker, daemon=True).start()
     print(f"surgeon on {HOST}:{PORT}, ward at {WARD}", flush=True)

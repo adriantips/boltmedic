@@ -2,7 +2,7 @@
 # Puts the ward and the surgeon in two Sprites.   deploy.sh ORG [OWNER/REPO]
 # First: an SSH key registered with Fly (KEY=path picks one), and an OpenRouter connector
 # that Sprites labelled "brain" may use. For pull requests also a GitHub one.
-# Run it again to update both.
+# Run it again to update both. PAID=1 lets it spend 5 cents a day on a better model.
 set -e
 cd "$(dirname "$0")/.."
 ORG=$1 REPO=$2
@@ -43,7 +43,7 @@ export STATE="$HOME/state"       # what it spent and which PRs it opened outlive
 export MODEL_URL="$MODEL/v1" GITHUB_URL="$(gateway github)" BELL_HOST=0.0.0.0 WARD=http://theatre--ward.sprite.internal
 exec python3 "$HOME/boltmedic/brain/agent.py"
 START
-service brain bell 8082 "--env REPO=$REPO -- bash \$HOME/start.sh"
+service brain bell 8082 "--env REPO=$REPO --env PAID=${PAID:-0} -- bash \$HOME/start.sh"
 
 step "who may call whom"
 grant() { quiet api service-grant get "$2" "$1" --scope org < /dev/null ||

@@ -8,7 +8,7 @@ import difflib, hashlib, json, os, re, threading, time
 TRIES = 5                   # fixes per case
 TURNS = 14                  # model calls per case
 SECONDS = 75                # the medic closes a case after 90
-DAILY_DOLLARS = float(os.environ.get("DAILY_DOLLARS", "1.00"))
+DAILY_DOLLARS = float(os.environ.get("DAILY_DOLLARS", "0.05"))
 RESERVE = int(os.environ.get("RESERVE", "25"))                # with fewer free calls than this left today, our own patients get a fix from the notes
 PR_LINES = 40               # a bigger diff than this gets no pull request
 STATE = os.environ.get("STATE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "state"))
@@ -37,13 +37,12 @@ def spend(dollars):
         _save("budget", {day: b.get(day, 0) + dollars})
 
 
-def open_for_business():
+def money_left():
     return _load("budget").get(time.strftime("%Y-%m-%d", time.gmtime()), 0) < DAILY_DOLLARS
 
 
-def affordable(model):
-    """This runs on free models only, unless somebody says PAID=1 out loud."""
-    return model.endswith(":free") or model == "openrouter/free" or os.environ.get("PAID") == "1"
+def free(model):
+    return model.endswith(":free") or model == "openrouter/free"
 
 
 def note_key(chart, source):

@@ -56,8 +56,9 @@ class Fake(BaseHTTPRequestHandler):
         text = j["messages"][1]["content"]
         who = re.search(r'"patient": "(\w+)"', text)[1]
         source = text.split("The source:\n", 1)[1]
-        log.append(who)
-        assert j["provider"]["max_price"] == {"prompt": 0, "completion": 0}
+        free = j["model"].endswith(":free")
+        assert free == ("provider" in j) and (not free or j["provider"]["max_price"] == {"prompt": 0, "completion": 0})
+        log.append(j["model"])
         tries = sum(m["role"] == "tool" for m in j["messages"])
         rx = f"{ROOT}/patients/rx/{who}.c"
         if tries == 0 and who in WRONG:
@@ -71,7 +72,7 @@ class Fake(BaseHTTPRequestHandler):
         else:
             args = None
         fn = {"name": "try_fix", "arguments": json.dumps(args)} if args else {"name": "give_up", "arguments": '{"why": "no idea"}'}
-        self.out({"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [{"id": f"c{tries}", "type": "function", "function": fn}]}}], "usage": {"cost": 0.0001}})
+        self.out({"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [{"id": f"c{tries}", "type": "function", "function": fn}]}}], "usage": {"cost": 0 if free else 0.0001}})
 
 
 def serve(port):

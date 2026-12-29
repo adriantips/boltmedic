@@ -32,7 +32,7 @@ def post(path, body=b"", timeout=110):
 
 state = tempfile.mkdtemp()
 env = {**os.environ, "PORT": "18080", "THEATRE_PORT": "18081", "BELL": "http://127.0.0.1:18082/", "PHARMACY": "0", "WARD": "http://127.0.0.1:18081",
-       "BELL_PORT": "18082", "MODEL_URL": "http://127.0.0.1:18083/v1", "GITHUB_URL": "http://127.0.0.1:18083", "REPO": "example/boltmedic", "STATE": state}
+       "BELL_PORT": "18082", "MODEL_URL": "http://127.0.0.1:18083/v1", "GITHUB_URL": "http://127.0.0.1:18083", "REPO": "example/boltmedic", "STATE": state, "PAID": "1", "DAILY_DOLLARS": "0.0009"}
 fakes.serve(18083)
 out = open(state + "/log", "w")
 ps = [subprocess.Popen([sys.executable, f"{ROOT}/{p}"], env=env, stdout=out, stderr=out) for p in ("brain/agent.py", "ward/gateway.py")]
@@ -74,6 +74,8 @@ try:
                        "assembly": 'void request(char *l) { __asm__("hlt"); }', "incbin": '__asm__(".incbin \\"/etc/passwd\\"");'}.items():
         code, text = post(f"/admit/{m}", json.dumps({"name": "evil", "source": '#include "bolt.h"\n' + evil + "\nvoid request(char *l) { say(l); }\n"}))
         check(f"refused: {name}", code == 400, text)
+    paid = [":free" not in m for m in fakes.log]
+    check("a better model while the cents last, then the free ones", paid == [True] * 9 + [False] * (len(paid) - 9) and len(paid) > 9, fakes.log)
     fakes.left[0], asked = 0, len(fakes.log)            # the free calls are gone for today
     time.sleep(31)
     n = json.loads(post("/start")[1])["machine"]
