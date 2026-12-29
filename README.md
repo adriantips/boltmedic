@@ -2,6 +2,8 @@
 
 Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment before, finds a fix, patches it while it runs, and leaves you a pull request.
 
+**Try it: [ward-bjsyk.sprites.app](https://ward-bjsyk.sprites.app)**, and type `storm`.
+
 ![eight programs crashing and coming back](docs/storm.png)
 
 Everything here was written during Hack-mas except [boltkernel](https://github.com/adriantips/boltkernel), my own small kernel from before the event, which sits unchanged in `vendor/` ([more on that](#what-was-here-before-hack-mas)).
@@ -45,6 +47,12 @@ Measured in QEMU without hardware acceleration, on a Mac.
 - The kernel is 213 KB, with eight programs and their known fixes inside.
 - Cloning a program takes 71 µs. Taking over after a crash takes 72 µs. That's the average over 8,000 deaths, with no page lost.
 - It boots in about 65 ms, then shows off for four seconds.
+
+And on Fly, with the real model (DeepSeek V4.1 Flash through the OpenRouter connector):
+
+- `test/exam.py` has twelve bugs, all written by me. Two runs in a row, it healed all twelve, in 1.2 to 8.6 seconds, 3 on average.
+- Once its first fix leaked raw memory into an answer. The trials caught it, and the second fix was fine.
+- A fix costs a fraction of a cent.
 
 ## Run it
 
