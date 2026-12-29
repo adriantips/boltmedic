@@ -23,6 +23,7 @@ static int away(int a, int b) { return a > b ? a - b : b - a; }
 
 static void route(const char *from, const char *to) {
     const struct stop *a = find(from), *b = find(to);
+    if (!a || !b) { say("I don't know that stop."); return; }
     int steps = away(a->x, b->x) + away(a->y, b->y);
     planned++;
     say("%s to %s: %d degrees of sky", a->name, b->name, steps);
