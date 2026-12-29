@@ -40,7 +40,7 @@ if found.get("match") == "connected": print(found["connector"]["gateway_base_url
 MODEL=$(gateway openrouter)
 [ -n "$MODEL" ] || { echo "no OpenRouter connector for this Sprite"; sleep 20; exit 1; }
 export STATE="$HOME/state"       # what it spent and which PRs it opened outlive an update
-export MODEL_URL="$MODEL/api/v1" GITHUB_URL="$(gateway github)" BELL_HOST=0.0.0.0 WARD=http://theatre--ward.sprite.internal
+export MODEL_URL="$MODEL/v1" GITHUB_URL="$(gateway github)" BELL_HOST=0.0.0.0 WARD=http://theatre--ward.sprite.internal
 exec python3 "$HOME/boltmedic/brain/agent.py"
 START
 service brain bell 8082 "--env REPO=$REPO -- bash \$HOME/start.sh"

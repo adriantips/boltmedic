@@ -25,6 +25,7 @@ RAM = 64
 BUILTIN = ("santa", "cocoa", "sleigh", "elves", "cards", "lights", "gifts", "letters")
 AWAY = 45                                       # seconds without a viewer before a machine is switched off
 OLDEST = 40 * 60                                # and nobody keeps one forever while others wait
+FORGOTTEN = int(os.environ.get("FORGOTTEN", "900"))     # an open tab nobody touches doesn't get to keep two Sprites awake
 
 machines, lock = {}, threading.RLock()
 wake = threading.Condition(lock)                # something for the surgeon
@@ -274,7 +275,7 @@ def janitor():
         now = time.time()
         with lock:
             crowded = len(machines) >= MACHINES
-            old = [m for m in machines.values() if (not m.viewers and now - m.used > AWAY) or (crowded and now - m.born > OLDEST)
+            old = [m for m in machines.values() if (not m.viewers and now - m.used > AWAY) or now - m.used > FORGOTTEN or (crowded and now - m.born > OLDEST)
                    or m.p.poll() is not None]
         for m in old:
             m.close()
