@@ -74,6 +74,15 @@ try:
                        "assembly": 'void request(char *l) { __asm__("hlt"); }', "incbin": '__asm__(".incbin \\"/etc/passwd\\"");'}.items():
         code, text = post(f"/admit/{m}", json.dumps({"name": "evil", "source": '#include "bolt.h"\n' + evil + "\nvoid request(char *l) { say(l); }\n"}))
         check(f"refused: {name}", code == 400, text)
+    fakes.left[0], asked = 0, len(fakes.log)            # the free calls are gone for today
+    time.sleep(31)
+    n = json.loads(post("/start")[1])["machine"]
+    threading.Thread(target=lambda: urllib.request.urlopen(f"http://127.0.0.1:18080/screen/{n}").read(), daemon=True).start()
+    time.sleep(6)
+    t = time.time()
+    code, text = post(f"/ask/{n}/santa", LETHAL["santa"])
+    check(f"no free calls left, healed from its notes in {time.time() - t:.1f} s: {text[:60]}", code == 200 and text != "" and time.time() - t < 10 and len(fakes.log) == asked, (code, text))
+    check("still one pull request per bug", len(fakes.pulls) == 8)
     check("health", json.loads(urllib.request.urlopen("http://127.0.0.1:18080/health").read())["surgeon"])
 finally:
     for p in ps:

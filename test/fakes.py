@@ -14,7 +14,7 @@ WRONG = {   # patient: what a hasty surgeon would do
     "letters": ("strcpy(copy, text);", "strncpy(copy, text, (size_t)n);"),  # no terminator
     "gifts": ("free(old->what);", "/* free(old->what); */"),                # still reads old->swaps
 }
-pulls, files, log = [], {}, []
+pulls, files, log, left = [], {}, [], [50]
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -31,6 +31,8 @@ class Fake(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
 
     def do_GET(self):
+        if self.path.endswith("/key"):
+            return self.out({"data": {"free_model_daily_requests": {"remaining": left[0]}}})
         if "/pulls" in self.path:
             head = re.search(r"head=[^:]+:(.+)", self.path)[1]
             return self.out([p for p in pulls if p["head"] == head])
@@ -54,6 +56,8 @@ class Fake(BaseHTTPRequestHandler):
         text = j["messages"][1]["content"]
         who = re.search(r'"patient": "(\w+)"', text)[1]
         source = text.split("The source:\n", 1)[1]
+        log.append(who)
+        assert j["provider"]["max_price"] == {"prompt": 0, "completion": 0}
         tries = sum(m["role"] == "tool" for m in j["messages"])
         rx = f"{ROOT}/patients/rx/{who}.c"
         if tries == 0 and who in WRONG:

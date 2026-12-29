@@ -17,7 +17,8 @@ HOST = os.environ.get("BELL_HOST", "127.0.0.1")
 MODEL_URL = os.environ.get("MODEL_URL", "")             # the OpenRouter connector, up to and including /v1
 GITHUB_URL = os.environ.get("GITHUB_URL", "")           # the GitHub connector
 REPO = os.environ.get("REPO", "")                       # owner/name
-MODELS = os.environ.get("MODELS", "deepseek/deepseek-v4.1-flash-1214,z-ai/glm-5.4,z-ai/glm-5.3:free").split(",")
+# model=how hard it may think. Each gets two goes: gut feeling first, the trials catch it when it's wrong.
+MODELS = [m.split("=") for m in os.environ.get("MODELS", "nvidia/nemotron-3.5-super-vl:free=off,openrouter/free=low,nvidia/nemotron-3.5-lightning:free=off").split(",")]
 WORKERS = int(os.environ.get("WORKERS", "12"))
 HEADERS = {"Content-Type": "application/json"}
 
@@ -44,7 +45,6 @@ TOOLS = [
          why={**_s, "description": "The root cause and why this removes it, one or two sentences"},
          edits={"type": "array", "items": {"type": "object", "properties": {"find": {**_s, "description": "Exact text from the source, appearing once"}, "replace": _s},
                                            "required": ["find", "replace"], "additionalProperties": False}}),
-    tool("read_source", "The program's current source file."),
     tool("read_memory", "Up to 256 bytes from the body, as the crash left it.", address={**_s, "description": "Hex address"}, length={"type": "integer"}),
     tool("disassemble", "The machine code of one function.", function=_s),
     tool("give_up", "Say that you can't fix this one.", why=_s),
@@ -60,31 +60,54 @@ def call(url, body=None, method=None, timeout=60):
         return json.loads(b) if b else None
 
 
-def rung(failed):
-    """Gut feeling first: it takes a second, and the trials catch it when it's wrong. Then the same
-    model thinks it over, then somebody else has a look."""
-    if failed == 0:
-        return MODELS[0], {"enabled": False}, 2500
-    n = failed // 2
-    return (MODELS[n], {"effort": "low"}, 6000) if n < len(MODELS) else (None, None, 0)
-
-
-def think(messages, model, reasoning, most, left):
-    body = {"model": model, "messages": messages, "tools": TOOLS, "temperature": 0.2, "max_tokens": most, "reasoning": reasoning, "usage": {"include": True}}
-    for again in (1, 2, 4, 0):
+def think(messages, model, how, left):
+    body = {"model": model, "messages": messages, "tools": TOOLS, "temperature": 0.2, "max_tokens": 2500 if how == "off" else 6000,
+            "reasoning": {"enabled": False} if how == "off" else {"effort": how}, "usage": {"include": True}}
+    if os.environ.get("PAID") != "1":
+        body["provider"] = {"max_price": {"prompt": 0, "completion": 0}}
+    for again in (1, 2, 3, 0):
         try:
-            r = call(MODEL_URL + "/chat/completions", body, timeout=max(8, min(left, 40)))
+            calls.used()
+            r = call(MODEL_URL + "/chat/completions", body, timeout=max(8, min(left, 15 if how == "off" else 30)))
             break
-        except urllib.error.HTTPError as e:             # too busy, or too many calls at once for the credit
-            if not again or e.code not in (402, 429, 500, 502, 503, 504):
-                raise
+        except urllib.error.HTTPError as e:             # free models are popular
+            text = e.read().decode(errors="replace")
+            if "per-day" in text or "per day" in text:
+                calls.gone()
+            if not again or e.code not in (402, 429, 500, 502, 503, 504) or not calls.left():
+                raise RuntimeError(f"{e.code} {text[:160]}")
             time.sleep(again * (0.5 + random.random()))
     if "choices" not in r:
         raise RuntimeError(str(r.get("error", r))[:200])
-    policy.spend(float((r.get("usage") or {}).get("cost") or 0.002))
+    cost = (r.get("usage") or {}).get("cost")
+    policy.spend(0.002 if cost is None else float(cost))
     return r["choices"][0]["message"]
 
 
+class Calls:
+    """How many free calls are left today. OpenRouter knows, we only ask now and then."""
+    n, asked, lock = 50, 0, threading.Lock()
+
+    def left(self):
+        with self.lock:
+            if time.time() - self.asked > 30:
+                self.asked = time.time()
+                try:
+                    self.n = int(call(MODEL_URL + "/key", timeout=5)["data"]["free_model_daily_requests"]["remaining"])
+                except Exception:
+                    pass                                # then it's a guess
+            return self.n
+
+    def used(self):
+        with self.lock:
+            self.n = max(0, self.n - 1)
+
+    def gone(self):
+        with self.lock:
+            self.n, self.asked = 0, time.time()
+
+
+calls = Calls()
 last_said = {}              # machine -> model, so the screen hears about each only once
 
 
@@ -93,38 +116,63 @@ def operate(job):
     where = {"machine": job["machine"], "case": chart["case"]}
     ward = lambda path, timeout=30, **more: call(WARD + path, {**where, **more}, timeout=timeout)
     began, tries, failed, quiet = time.time(), 0, 0, 0
+    known = policy.note(chart, source)
     log = {"patient": chart["patient"], "fault": chart["fault"], "models": [], "tries": [], "fixed": False}
     facts = {k: chart[k] for k in ("patient", "fault", "words", "address", "write", "request", "frames", "rip", "rsp", "rbp", "rax", "rcx", "rdx", "rsi", "rdi")}
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"The chart:\n{json.dumps(facts, indent=1)}\n\nRequests that worked before, whose answers must not change:\n"
                                             + "\n".join(chart["good"]) + f"\n\nbolt.h:\n{job['header']}\n\nThe source:\n{source}"}]
+
+    def operate_with(new, label, why, model):
+        nonlocal tries
+        tries += 1
+        v = ward("/try", timeout=80, label=label, source=new)
+        log["tries"].append({"label": label, "ok": v["ok"], "why": v.get("why"), "model": model})
+        if v["ok"]:
+            log.update(fixed=True, seconds=round(time.time() - began, 1))
+            print(json.dumps(log), flush=True)
+            if model != "notes":
+                policy.remember(chart, source, new, label, why)
+            publish(job, new, v, why, tries, ward)
+        return v
+
     for turn in range(policy.TURNS):
         left = policy.SECONDS - (time.time() - began)
         if left < 5 or tries >= policy.TRIES or not policy.open_for_business():
             break
+        if known and (calls.left() < policy.RESERVE or failed > 1 or time.time() - began > 12):
+            try:
+                if operate_with(known["source"], "from its notes: " + known["label"], known["why"], "notes")["ok"]:
+                    return log
+            except urllib.error.HTTPError:
+                break
+            known = None
+        if not calls.left():
+            ward("/say", text="  the free AI calls for today are used up")
+            break
         if quiet == 4:                                  # all looking, no fixing
             failed, quiet = failed + 1, 0
-        model, reasoning, most = rung(failed)
-        if not model:
+        if failed // 2 >= len(MODELS):
             break
+        model, how = MODELS[failed // 2]
         quiet += 1
         try:
-            m = think(messages, model, reasoning, most, left)
+            m = think(messages, model, how, left)
         except Exception as e:
             print("model:", model, repr(e)[:200], flush=True)
-            failed, quiet = failed + 1 if failed == 0 else (failed // 2 + 1) * 2, 0
+            failed, quiet = (failed // 2 + 1) * 2, 0
             continue
         if model not in log["models"]:
             log["models"].append(model)
         if last_said.get(job["machine"]) != model:
             last_said[job["machine"]] = model
-            ward("/say", text=f"  {model.split('/')[-1]} has the chart")
-        calls = m.get("tool_calls") or []
-        messages.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
-        if not calls:
+            ward("/say", text=f"  {model.split('/')[-1].replace(':free', '')} has the chart")
+        wants = m.get("tool_calls") or []
+        messages.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": wants} if wants else {})})
+        if not wants:
             messages.append({"role": "user", "content": "Use one of the tools."})
             continue
-        for c in calls:
+        for c in wants:
             name, done = c["function"]["name"], False
             try:
                 a = json.loads(c["function"]["arguments"] or "{}")
@@ -132,19 +180,13 @@ def operate(job):
                     if tries >= policy.TRIES:
                         raise ValueError("no tries left")
                     new = policy.apply_edits(source, a["edits"])
-                    tries, quiet = tries + 1, 0
-                    v = ward("/try", timeout=80, label=policy.plain(a["label"], 60), source=new)
-                    log["tries"].append({"label": a["label"], "ok": v["ok"], "why": v.get("why"), "model": model})
+                    quiet = 0
+                    v = operate_with(new, policy.plain(a["label"], 60), a.get("why", ""), model)
                     if v["ok"]:
-                        log.update(fixed=True, seconds=round(time.time() - began, 1))
-                        print(json.dumps(log), flush=True)
-                        publish(job, new, v, a.get("why", ""), tries, ward)
                         return log
                     failed += 1
                     answer = {k: v[k] for k in ("stage", "why", "request", "crash", "in", "old", "new", "survived") if v.get(k) not in (None, "")}
                     done = v.get("stage") == "closed"
-                elif name == "read_source":
-                    answer = source
                 elif name == "read_memory":
                     r = ward("/memory", at=int(str(a["address"]), 16), length=int(a.get("length", 64)))
                     b = bytes.fromhex(r["hex"])
@@ -258,6 +300,9 @@ def worker():
 
 
 if __name__ == "__main__":
+    for model, _ in MODELS:
+        if not policy.affordable(model):
+            sys.exit(f"{model} costs money. PAID=1 if that's all right.")
     for _ in range(WORKERS):
         threading.Thread(target=worker, daemon=True).start()
     print(f"surgeon on {HOST}:{PORT}, ward at {WARD}", flush=True)

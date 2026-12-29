@@ -3,12 +3,13 @@ around it: every number here is checked by plain code.
 
 Whether a fix goes live isn't decided here either. That's the medic's trials.
 """
-import difflib, json, os, re, threading, time
+import difflib, hashlib, json, os, re, threading, time
 
 TRIES = 5                   # fixes per case
 TURNS = 14                  # model calls per case
 SECONDS = 75                # the medic closes a case after 90
 DAILY_DOLLARS = float(os.environ.get("DAILY_DOLLARS", "1.00"))
+RESERVE = 25                # with fewer free calls than this left today, our own patients get a fix from the notes
 PR_LINES = 40               # a bigger diff than this gets no pull request
 STATE = os.environ.get("STATE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "state"))
 
@@ -38,6 +39,28 @@ def spend(dollars):
 
 def open_for_business():
     return _load("budget").get(time.strftime("%Y-%m-%d", time.gmtime()), 0) < DAILY_DOLLARS
+
+
+def affordable(model):
+    """This runs on free models only, unless somebody says PAID=1 out loud."""
+    return model.endswith(":free") or model == "openrouter/free" or os.environ.get("PAID") == "1"
+
+
+def note_key(chart, source):
+    return slug(chart) + "-" + hashlib.sha256(source.encode()).hexdigest()[:12]
+
+
+def note(chart, source):
+    """A fix of its own that already survived the trials once, for exactly this bug in exactly this source."""
+    return _load("notes").get(note_key(chart, source)) if chart.get("builtin") else None
+
+
+def remember(chart, source, new, label, why):
+    if chart.get("builtin"):
+        with _lock:
+            n = _load("notes")
+            n[note_key(chart, source)] = {"source": new, "label": label, "why": why}
+            _save("notes", n)
 
 
 def plain(text, most):
