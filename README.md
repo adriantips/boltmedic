@@ -2,7 +2,7 @@
 
 Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment before, finds a fix, patches it while it runs, and leaves you a pull request.
 
-**Try it: [ward-bjsyk.sprites.app](https://ward-bjsyk.sprites.app)**, and type `storm`.
+**Try it: [ward-bjsyk.sprites.app](https://ward-bjsyk.sprites.app)**, and type `storm`. Or watch [a minute of it](docs/demo.mp4).
 
 ![eight programs crashing and coming back](docs/storm.png)
 
@@ -51,7 +51,7 @@ Measured in QEMU without hardware acceleration, on a Mac.
 And on Fly, where it runs on nothing but free models from OpenRouter (Nemotron 3.5 Super VL goes first):
 
 - `test/exam.py` has twelve bugs, all written by me. It healed eleven, most of them in 5 to 15 seconds. The three that needed more thought took about a minute, and one of those is the one it gave up on.
-- The trials threw out seven bad fixes along the way. Two leaked raw memory into an answer, one moved the crash somewhere else.
+- Nine bad fixes never got in. Two leaked raw memory into an answer, two didn't compile, and five still crashed.
 - DeepSeek V4.1 Flash, which isn't free, healed all twelve twice in a row, in about 3 seconds each. `MODELS` and `PAID=1` switch it on.
 
 Free means 50 model calls a day. When they run low, the surgeon reaches for its notes: fixes of its own that already survived the trials, for exactly this bug in exactly this source. They go through the trials again anyway, and the screen says "from its notes".
