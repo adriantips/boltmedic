@@ -18,7 +18,7 @@ MODEL_URL = os.environ.get("MODEL_URL", "")             # the OpenRouter connect
 GITHUB_URL = os.environ.get("GITHUB_URL", "")           # the GitHub connector
 REPO = os.environ.get("REPO", "")                       # owner/name
 # model=how hard it may think. Each gets two goes: gut feeling first, the trials catch it when it's wrong.
-MODELS = [m.split("=") for m in os.environ.get("MODELS", "nvidia/nemotron-3.5-super-vl:free=off,openrouter/free=low,nvidia/nemotron-3.5-lightning:free=off").split(",")]
+MODELS = [m.split("=") for m in os.environ.get("MODELS", "nvidia/nemotron-3.5-super-vl:free=off,nvidia/nemotron-3.5-lightning:free=off,openrouter/free=low").split(",")]
 WORKERS = int(os.environ.get("WORKERS", "12"))
 HEADERS = {"Content-Type": "application/json"}
 
