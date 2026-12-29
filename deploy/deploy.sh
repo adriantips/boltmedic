@@ -2,7 +2,7 @@
 # Puts the ward and the surgeon in two Sprites.   deploy.sh ORG [OWNER/REPO]
 # First: an SSH key registered with Fly (KEY=path picks one), and an OpenRouter connector
 # that Sprites labelled "brain" may use. For pull requests also a GitHub one.
-# Run it again to update both. PAID=1 lets it spend 5 cents a day on a better model.
+# Run it again to update both. PAID=1 lets it spend 15 cents a day on a better model.
 set -e
 cd "$(dirname "$0")/.."
 ORG=$1 REPO=$2
