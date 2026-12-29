@@ -147,7 +147,7 @@ def operate(job):
         if v["ok"]:
             log.update(fixed=True, seconds=round(time.time() - began, 1))
             print(json.dumps(log), flush=True)
-            if model != "notes":
+            if model != "notes" and not chart.get("remote"):
                 policy.remember(chart, source, new, label, why)
             publish(job, new, v, why, tries, ward)
         return v
@@ -245,6 +245,8 @@ def publish(job, new, verdict, why, tries, ward):
     url = policy.pull_requests().get(key)
     try:
         if not url:
+            if chart.get("remote"):                     # a PC we don't know says it worked. Nice, but no proof
+                return
             url = open_pull_request(key, path, job["source"], new, chart, verdict, why, tries)
             policy.remember_pull_request(key, url)
         ward("/say", text=f"  pull request: {url}", link=True)

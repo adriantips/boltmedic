@@ -5,12 +5,12 @@ browser, compiles fixes, and answers the surgeon's questions.
 Holds no keys and starts no connections to the internet. The surgeon works in
 another Sprite and calls in on the theatre port.
 """
-import base64, collections, json, mmap, os, queue, re, secrets, shutil, signal, socket, struct, subprocess, sys
+import base64, collections, hashlib, json, mmap, os, queue, re, secrets, shutil, signal, socket, struct, subprocess, sys
 import tempfile, threading, time, traceback, urllib.request, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import surgery
+import pc, surgery
 
 ROOT = surgery.ROOT
 PORT = int(os.environ.get("PORT", "8080"))
@@ -19,6 +19,7 @@ THEATRE_HOST = os.environ.get("THEATRE_HOST", "127.0.0.1")   # 0.0.0.0 on a Spri
 BELL = os.environ.get("BELL", "")               # the surgeon's doorbell, e.g. http://bell--brain.sprite.internal/
 MACHINES = int(os.environ.get("MACHINES", "6"))
 EACH = 2                                        # machines per visitor
+PCS = int(os.environ.get("PCS", "12"))          # real ones, they cost nearly nothing
 PHARMACY = os.environ.get("PHARMACY", "1") != "0"
 QEMU = os.environ.get("QEMU") or shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
 RAM = 64
@@ -42,7 +43,13 @@ def read(path, mode="r"):
 
 
 class Machine:
+    real = False                                # one of ours, in QEMU
+
     def __init__(self, owner):
+        self.blank(owner)
+        self.power_on()
+
+    def blank(self, owner):
         self.owner = owner
         self.id = secrets.token_urlsafe(9)
         self.born = self.used = time.time()
@@ -59,6 +66,8 @@ class Machine:
         self.send_lock, self.op = threading.Lock(), threading.Lock()
         self.cells = b""
         self.linked = None
+
+    def power_on(self):
         ram = f"{self.dir}/ram"
         cmd = [QEMU, "-accel", "kvm", "-accel", "tcg,tb-size=32", "-object", f"memory-backend-file,id=ram,size={RAM}M,mem-path={ram},share=on",
                "-machine", "memory-backend=ram", "-m", str(RAM), "-display", "none", "-vga", "std", "-net", "none", "-no-reboot",
@@ -216,13 +225,131 @@ class Machine:
                 q.put(None)
             for q in self.waiting.values():             # nobody gets left on hold
                 q.put({"status": 503, "reply": "The machine was switched off."})
+        self.power_off()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def power_off(self):
         self.p.kill()
         self.p.wait()
         try:
             self.w.close()
         except OSError:
             pass
-        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def broken(self):
+        return self.p.poll() is not None
+
+
+class PC(Machine):
+    """A real one, somewhere. It runs its programs itself, we only sew. What it says about itself
+    can't be trusted, so nothing it does ends up in a pull request or in the surgeon's notes."""
+    real = True
+    sewn = collections.OrderedDict()            # PC -> what we sewed on, for when the line drops
+
+    def __init__(self, owner, sock, stream):
+        self.blank(owner)
+        self.sock, self.stream, self.lost, self.name, self.code = sock, stream, set(), None, 1001
+        self.elf = {p: f"{pc.HERE}/{p}.elf" for p in BUILTIN}
+
+    def frame(self, op, body):
+        n = len(body)
+        head = bytes([0x80 | op, n]) if n < 126 else bytes([0x80 | op, 126]) + n.to_bytes(2, "big") if n < 65536 else bytes([0x80 | op, 127]) + n.to_bytes(8, "big")
+        try:
+            with self.send_lock:
+                self.sock.sendall(head + body)
+        except OSError:
+            pass
+
+    def send(self, kind, body=b""):
+        self.frame(2, b"\xb0\x17" + kind.encode() + len(body).to_bytes(3, "little") + body)
+
+    def talk(self):
+        buf = b""
+        self.send("S", b"\0")
+        while not self.dead:
+            a, b = self.stream.read(2)
+            n = b & 127
+            if n > 125:
+                n = int.from_bytes(self.stream.read(2 if n == 126 else 8), "big")
+            if not b & 128 or n > 65536 or len(buf) > 1 << 17:
+                return
+            mask, body = self.stream.read(4), self.stream.read(n)
+            if len(body) < n:
+                return
+            body = (int.from_bytes(body, "big") ^ int.from_bytes((mask * (n // 4 + 1))[:n], "big")).to_bytes(n, "big")
+            op = a & 15
+            if op == 8:
+                return
+            if op == 9:
+                self.frame(10, body)
+            if op > 2:
+                continue
+            buf += body                                 # it's a stream, so who cares about the frames
+            while len(buf) >= 6:
+                n = int.from_bytes(buf[3:6], "little")
+                if buf[:2] != b"\xb0\x17" or n > 48 * 1024:
+                    return
+                if len(buf) < 6 + n:
+                    break
+                kind, body, buf = chr(buf[2]), buf[6:6 + n], buf[6 + n:]
+                self._frame(kind, json.loads(body))
+
+    def _frame(self, kind, j):
+        if kind == "H" and not self.hello.is_set():
+            if j["build"] != pc.build():
+                self.say("This BoltMedic is from another build than the ward, so the surgeon can't help it. There's a newer one on GitHub.", 6)
+                self.code = 4001
+                return self.close()
+            self.name = str(j["pc"])[:32]
+            with lock:
+                for m in list(machines.values()):
+                    if m.real and m is not self and m.name == self.name:
+                        m.close()                       # the line it lost a moment ago
+                mine = self.sewn.get(self.name, {})
+            for who, how in j["fixes"].items():
+                if not how or who not in BUILTIN:
+                    continue
+                self.patches[who] = len(how)
+                if how[-1] == "2":
+                    self.source[who] = read(f"{ROOT}/patients/rx/{who}.c")
+                elif mine.get(who, (0, ""))[0] == len(how):
+                    self.source[who] = mine[who][1]
+                else:
+                    self.lost.add(who)
+            super()._frame(kind, j)
+            self.link()
+        elif not self.hello.is_set() or len(self.cases) > 200:
+            return
+        elif kind == "C":
+            who = j["patient"]
+            if who not in BUILTIN or type(j["case"]) is not int:
+                return
+            self.used = time.time()
+            if who in self.lost:
+                self.say(f"  the ward forgot what it did to {who}, so it won't sew on top of that")
+                return self.send("G", struct.pack("<I", j["case"]))
+            j["remote"], j["builtin"] = True, True
+            super()._frame(kind, j)
+        elif kind in "VXM":
+            super()._frame(kind, j)
+            who = (self.cases.get(j["case"]) or {}).get("patient")
+            if kind == "V" and j["ok"] and who:
+                self.lost.discard(who)
+                with lock:
+                    self.sewn.setdefault(self.name, {})[who] = (self.patches[who], self.source[who])
+                    self.sewn.move_to_end(self.name)
+                    while len(self.sewn) > 200:
+                        self.sewn.popitem(last=False)
+
+    def power_off(self):
+        self.frame(8, (4000 if time.time() - self.used > FORGOTTEN else self.code).to_bytes(2, "big"))
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def broken(self):
+        return False
 
 
 def pack(b):
@@ -323,9 +450,9 @@ def janitor():
         time.sleep(5)
         now = time.time()
         with lock:
-            crowded = len(machines) >= MACHINES
-            old = [m for m in machines.values() if (not m.viewers and not m.waiting and now - m.used > AWAY) or now - m.used > FORGOTTEN or (crowded and now - m.born > OLDEST)
-                   or m.p.poll() is not None]
+            crowded = sum(not m.real for m in machines.values()) >= MACHINES
+            old = [m for m in machines.values() if (not m.real and not m.viewers and not m.waiting and now - m.used > AWAY) or now - m.used > FORGOTTEN or (crowded and not m.real and now - m.born > OLDEST)
+                   or m.broken()]
         for m in old:
             m.close()
 
@@ -466,8 +593,9 @@ class Theatre(Quiet):
 class Web(Quiet):
     def machine(self):
         m = machines.get(self.path.split("/")[2] if self.path.count("/") > 1 else "")
-        if not m:
+        if not m or m.real:                             # somebody's own PC isn't for the web
             self.out(404, {"error": "That machine is off."})
+            return None
         return m
 
     def do_GET(self):
@@ -478,10 +606,41 @@ class Web(Quiet):
                                                     "connect-src 'self'; frame-ancestors 'none'", X_Content_Type_Options="nosniff")
         if path == "/health":
             return self.out(200, {"machines": len(machines), "surgeon": surgeon_near()})
+        if path == "/line":
+            return self.line()
         if path.startswith("/screen/"):
             m = self.machine()
             return m and self.stream(m)
         self.out(404, {"error": "Nothing here."})
+
+    def line(self):
+        """A real PC calls. From here on it's a WebSocket with the wire in it."""
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if "websocket" not in self.headers.get("Upgrade", "").lower() or len(key) != 24 or self.headers.get("Origin"):
+            return self.out(426, {"error": "This one is for BoltMedic itself."})
+        if meter.blown():
+            return self.out(503, {"error": "The ward lives on free credit and today's is used up. Back after midnight UTC."})
+        with lock:
+            real = [m for m in machines.values() if m.real]
+            if len(real) >= PCS or self.visitor() and sum(m.owner == self.visitor() for m in real) > EACH:
+                return self.out(503, {"error": "The ward is full. Trying again in two minutes."})
+            m = PC(self.visitor(), self.connection, self.rfile)
+            machines[m.id] = m
+        self.close_connection = True
+        self.send_response(101)
+        for k, v in (("Upgrade", "websocket"), ("Connection", "Upgrade"),
+                     ("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode() + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()).decode())):
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            m.talk()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):      # hung up, or talks nonsense
+            pass
+        finally:
+            m.close()
+
+    def visitor(self):
+        return self.headers.get("Fly-Client-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
 
     def stream(self, m):
         if not m.hello.wait(15) or m.dead:
@@ -545,16 +704,17 @@ class Web(Quiet):
         self.body()
         if meter.blown():
             return self.out(503, {"error": "BoltMedic lives on free credit, and today's is used up. It's back after midnight UTC. Until then: github.com/adriantips/boltmedic"})
-        who = self.headers.get("Fly-Client-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        who = self.visitor()
         with lock:
-            mine = [m for m in machines.values() if who and m.owner == who]
+            ours = [m for m in machines.values() if not m.real]
+            mine = [m for m in ours if who and m.owner == who]
             if len(mine) >= EACH:
                 idle = [m for m in mine if not m.viewers]
                 if not idle:
                     return self.out(200, {"machine": mine[-1].id, "watching": False})
                 idle[0].close()
-            if len(machines) >= MACHINES:                       # full: watch somebody else's
-                m = max(machines.values(), key=lambda m: len(m.viewers))
+            if len(ours) >= MACHINES:                           # full: watch somebody else's
+                m = max(ours, key=lambda m: len(m.viewers))
                 return self.out(200, {"machine": m.id, "watching": True})
             try:
                 m = Machine(who)
