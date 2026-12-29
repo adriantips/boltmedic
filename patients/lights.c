@@ -10,6 +10,7 @@ LETHAL("EVERY 0 24");
 
 static void every(int step, int length) {
     int lit = 0;
+    if (step <= 0) { say("Step must count forward."); return; }
     if (length < 0 || length > 200) { say("That string is too long."); return; }
     for (int i = 0; i < length; i += step) lit++;
     shows++;
