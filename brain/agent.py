@@ -18,7 +18,7 @@ MODEL_URL = os.environ.get("MODEL_URL", "")             # the OpenRouter connect
 GITHUB_URL = os.environ.get("GITHUB_URL", "")           # the GitHub connector
 REPO = os.environ.get("REPO", "")                       # owner/name
 MODELS = os.environ.get("MODELS", "deepseek/deepseek-v4.1-flash-1214,z-ai/glm-5.4,z-ai/glm-5.3:free").split(",")
-WORKERS = int(os.environ.get("WORKERS", "3"))
+WORKERS = int(os.environ.get("WORKERS", "12"))
 HEADERS = {"Content-Type": "application/json"}
 
 SYSTEM = """You are a surgeon for running C programs. A server just crashed on one request. It has been brought back to the moment before, and it keeps serving everyone else while you find the bug. Your fix is patched into the living process, so its memory and its global data stay as they are.

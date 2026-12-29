@@ -102,6 +102,7 @@ typedef struct {
     uint64_t opened, closed;
     int      tries, sent, source;   // source: 1 brain, 2 pharmacy
     int      dosed, recheck;        // had its pharmacy try; somebody else's fix may cover it
+    const char *hopeless;               // the surgeon gave up while the table was taken
     char     title[96];
     struct { int ok; char why[72]; } fix[8];
     int      ran;                   // mutated requests survived
@@ -118,7 +119,7 @@ patient_t *patient_admit(const char *name, const uint8_t *elf, uint32_t len, int
 int        patient_ask(patient_t *p, const char *req, uint32_t len, uint32_t id, int self);
 int        cases_step(void);        // 1 if there was something to do
 case_t    *case_find(int id);
-case_t    *case_open_now(void);     // the one on the table
+case_t    *case_on_table(void);     // being tried, or else the one that waits longest
 int        case_try(int id, const uint8_t *blob, uint32_t n, const char *label, int source);
 void       case_give_up(case_t *c, const char *why);
 void       case_last_resort(case_t *c, const char *why);   // the pharmacy, then giving up

@@ -163,9 +163,11 @@ case_t *case_find(int id) {
     return 0;
 }
 static int is_open(case_t *c) { return c->state == C_WAITING || c->state == C_TRIAL; }
-case_t *case_open_now(void) {
+// The oldest open case, of one patient or of all of them.
+static case_t *oldest(patient_t *p) {
     case_t *f = 0;
-    for (int i = 0; i < MAX_CASES; i++) if (is_open(&cases[i]) && (!f || cases[i].id < f->id)) f = &cases[i];
+    for (int i = 0; i < MAX_CASES; i++)
+        if (is_open(&cases[i]) && (!p || cases[i].pt == p) && (!f || cases[i].id < f->id)) f = &cases[i];
     return f;
 }
 
@@ -314,7 +316,10 @@ void case_give_up(case_t *c, const char *why_) {
     wire_json('X', "{\"case\":%d,\"cured\":false}", c->id);
 }
 
+static int table_taken(void);
+
 void case_last_resort(case_t *c, const char *why_) {
+    if (table_taken()) { c->hopeless = why_; return; }
     const blob_t *b = builtin_rx;
     while (b->name && strcmp(b->name, c->pt->name)) b++;
     if (b->name && c->pt->builtin && !c->dosed && brain_linked != 2) {
@@ -340,6 +345,8 @@ static struct {
 } tr;
 
 static int trial_on(patient_t *p) { return tr.c && tr.c->pt == p; }
+static int table_taken(void) { return tr.c != 0; }
+case_t *case_on_table(void) { return tr.c ? tr.c : oldest(0); }
 
 static uint32_t rnd(uint32_t n) {
     tr.rng ^= tr.rng << 13; tr.rng ^= tr.rng >> 7; tr.rng ^= tr.rng << 17;
@@ -430,7 +437,7 @@ int case_try(int id, const uint8_t *blob, uint32_t n, const char *label, int sou
     int k = c->tries - 1 < 7 ? c->tries - 1 : 7;
     c->fix[k].ok = 0; c->ran = 0;
     snprintf(c->fix[k].why, sizeof c->fix[k].why, "%s", label);
-    say(K_WHITE, "fix %d: %s", c->tries, label);
+    say(K_WHITE, "%s, fix %d: %s", c->pt->name, c->tries, label);
     return 0;
 }
 
@@ -583,7 +590,9 @@ int cases_step(void) {
         case_t *c = &cases[i];
         if (c->state != C_WAITING) continue;
         uint64_t age = t - c->opened;
-        if (tr.c) break;
+        // Every patient's chart goes out at once. The surgeon has more heads than we have tables.
+        if (brain_linked && !c->sent && !c->recheck && c == oldest(c->pt)) send_chart(c);
+        if (tr.c) continue;
         if (c->recheck) {
             c->recheck = 0;
             life_t *l = life_clone(c->pt->live);
@@ -598,8 +607,8 @@ int cases_step(void) {
                 continue;
             }
         }
-        if (brain_linked && !c->sent && c == case_open_now()) send_chart(c);
-        if (age > CASE_LIMIT) case_last_resort(c, "it took too long");
+        if (c->hopeless) { const char *w = c->hopeless; c->hopeless = 0; case_last_resort(c, w); }
+        else if (age > CASE_LIMIT) case_last_resort(c, "it took too long");
         else if (!brain_linked && age > NO_SURGEON) case_last_resort(c, "nobody's on the line");
     }
     if (tr.c) { trial_step(); busy = 1; }

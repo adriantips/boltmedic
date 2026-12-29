@@ -97,7 +97,7 @@ static void beds(void) {
 
 static void table(void) {
     int x = 74, y = 4, i = 0, of = 1;
-    case_t *c = case_open_now();
+    case_t *c = case_on_table();
     for (int k = 0; !c && k < MAX_CASES; k++)                   // or the last one, for a while
         if (cases[k].state > C_TRIAL && ms() - cases[k].closed < 15000) c = &cases[k];
     if (!c) return;

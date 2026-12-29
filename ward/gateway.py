@@ -46,8 +46,8 @@ class Machine:
         self.viewers, self.dead = set(), False
         self.hello = threading.Event()
         self.waiting, self.next_id = {}, 1      # request id -> queue
-        self.verdict, self.memory, self.admitted = queue.Queue(), queue.Queue(), queue.Queue()
-        self.case = None                        # what's on the table
+        self.memory, self.admitted = queue.Queue(), queue.Queue()
+        self.cases = {}                         # every chart so far, the closed ones too
         self.source = {p: read(f"{ROOT}/patients/{p}.c") for p in BUILTIN}
         self.original = dict(self.source)
         self.elf = {p: f"{ROOT}/build/p/{p}.elf" for p in BUILTIN}
@@ -122,13 +122,15 @@ class Machine:
         elif kind == "C":
             j["seen"] = False
             j["tries"] = 0
+            j["open"] = True
+            j["verdicts"] = queue.Queue()
             with wake:
-                self.case = j
+                self.cases[j["case"]] = j
                 wake.notify_all()
         elif kind == "V":
-            c = self.case
+            c = self.cases.get(j["case"])
             if j["ok"]:
-                who = c["patient"] if c and c["case"] == j["case"] else None
+                who = c and c["patient"]
                 if who:
                     self.patches[who] += 1
                     self.healed[who] = (time.time(), j)
@@ -136,12 +138,12 @@ class Machine:
                         self.source[who] = c["trying"]
                     else:                               # the pharmacy got there first
                         self.source[who] = read(f"{ROOT}/patients/rx/{who}.c")
-            if c and c["case"] == j["case"] and j["ok"]:
-                self.case = None
-            self.verdict.put(j)
+            if c:
+                c["open"] = c["open"] and not j["ok"]
+                c["verdicts"].put(j)
         elif kind == "X":
-            if self.case and self.case["case"] == j["case"]:
-                self.case = None
+            if j["case"] in self.cases:
+                self.cases[j["case"]]["open"] = False
         elif kind == "M":
             self.memory.put(j)
         elif kind == "A":
@@ -300,7 +302,7 @@ def lines_for(m, chart):
 def try_fix(m, c, label, source):
     who = c["patient"]
     with m.op, tempfile.TemporaryDirectory() as t:
-        if m.case is not c:
+        if not c["open"]:
             return {"ok": False, "stage": "closed", "why": "that case is closed"}
         with open(f"{t}/old.c", "w") as f:
             f.write(m.original[who])                    # patches are always against what was loaded
@@ -312,16 +314,20 @@ def try_fix(m, c, label, source):
             c["tries"] += 1
             m.say(f"  no: {str(e).splitlines()[0]}")
             return {"ok": False, "stage": "compile", "why": str(e)}
-        while not m.verdict.empty():
-            m.verdict.get_nowait()
+        while not c["verdicts"].empty():
+            c["verdicts"].get_nowait()
         c["trying"] = source
         c["tries"] += 1
         label = re.sub(r"[^ -~]", " ", label)[:60]
-        m.send("P", struct.pack("<I", c["case"]) + label.encode() + b"\0" + read(f"{t}/rx", "rb"))
-        try:
-            v = m.verdict.get(timeout=60)
-        except queue.Empty:
-            v = {"ok": False, "stage": "time", "why": "the trials took too long"}
+        for _ in range(100):
+            m.send("P", struct.pack("<I", c["case"]) + label.encode() + b"\0" + read(f"{t}/rx", "rb"))
+            try:
+                v = c["verdicts"].get(timeout=60)
+            except queue.Empty:
+                v = {"ok": False, "stage": "time", "why": "the trials took too long"}
+            if v.get("why") != "the table is taken":        # by the pharmacy
+                break
+            time.sleep(0.2)
         v["changed_functions"] = changed
         return v
 
@@ -367,8 +373,8 @@ class Theatre(Quiet):
             if self.path == "/next":
                 return self.next(min(float(j.get("wait", 20)), 50))
             m = machines.get(j.get("machine", ""))
-            c = m.case if m else None
-            if not c or c["case"] != j.get("case"):
+            c = m.cases.get(j.get("case")) if m else None
+            if not c or not (c["open"] or self.path == "/say"):      # the pull request comes after the healing
                 return self.out(410, {"ok": False, "stage": "closed", "why": "that case is closed"})
             if self.path == "/try":
                 return self.out(200, try_fix(m, c, str(j["label"]), str(j["source"])))
@@ -395,11 +401,9 @@ class Theatre(Quiet):
         end = time.time() + wait
         with wake:
             while True:
-                for m in machines.values():
-                    c = m.case
-                    if c and not c["seen"]:
-                        c["seen"] = True
-                        break
+                m, c = next(((m, c) for m in machines.values() for c in m.cases.values() if c["open"] and not c["seen"]), (0, 0))
+                if c:
+                    c["seen"] = True
                 else:
                     left = end - time.time()
                     if left <= 0:
@@ -407,7 +411,7 @@ class Theatre(Quiet):
                     wake.wait(left)
                     continue
                 break
-        chart = {k: v for k, v in c.items() if k not in ("seen", "tries", "trying")}
+        chart = {k: v for k, v in c.items() if k not in ("seen", "tries", "trying", "open", "verdicts")}
         chart["frames"] = lines_for(m, c)
         self.out(200, {"machine": m.id, "chart": chart, "source": m.source[c["patient"]], "header": read(f"{ROOT}/patients/bolt.h")})
 
