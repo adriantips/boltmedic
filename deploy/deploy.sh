@@ -1,37 +1,60 @@
 #!/bin/bash
 # Puts the ward and the surgeon in two Sprites.   deploy.sh ORG [OWNER/REPO]
-# First: an SSH key registered with Fly, and an OpenRouter connector that Sprites
-# labelled "brain" may use. For pull requests also a GitHub one, limited to the repo.
+# First: an SSH key registered with Fly (KEY=path picks one), and an OpenRouter connector
+# that Sprites labelled "brain" may use. For pull requests also a GitHub one.
+# Run it again to update both.
 set -e
 cd "$(dirname "$0")/.."
 ORG=$1 REPO=$2
-[ -n "$ORG" ] || { sed -n 2,4p "$0"; exit 1; }
-api()  { ssh "$ORG@sprites.dev" "$@"; }
-into() { ssh "$1--default--$ORG@sprites.dev" "$2"; }
+[ -n "$ORG" ] || { sed -n 2,5p "$0"; exit 1; }
+SSH=(ssh -o BatchMode=yes ${KEY:+-i "$KEY" -o IdentitiesOnly=yes})
+api()   { "${SSH[@]}" "$ORG@sprites.dev" "$@"; }
+into()  { "${SSH[@]}" "$1--default--$ORG@sprites.dev" "$2"; }
+quiet() { "$@" > /dev/null 2>&1; }
+step()  { echo "- $*"; }
 
-for s in ward brain; do api sprite get $s > /dev/null 2>&1 || api sprite create $s --label $s; done
-api sprite network-policy delete ward > /dev/null 2>&1 || true      # it needs its packages first
+step "two Sprites"
+for s in ward brain; do quiet api sprite get $s < /dev/null || api sprite create $s --label $s < /dev/null > /dev/null; done
+quiet api sprite network-policy delete ward < /dev/null || true      # it needs its packages first
 
-git archive HEAD | into ward  'mkdir -p boltmedic && tar x -C boltmedic'
-git archive HEAD brain | into brain 'mkdir -p boltmedic && tar x -C boltmedic'
+step "the code"
+git archive HEAD | into ward 'rm -rf boltmedic && mkdir boltmedic && tar x -C boltmedic'
+git archive HEAD brain | into brain 'rm -rf boltmedic && mkdir boltmedic && tar x -C boltmedic'
 
-into ward 'sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 clang lld llvm nasm python3 > /dev/null && cd boltmedic && ./build.sh'
+step "a compiler and QEMU for the ward, then build"
+into ward 'sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 clang lld llvm nasm python3 > /dev/null && cd boltmedic && ./build.sh' < /dev/null
 
-into ward "sprite-env service register http --port 8080 --protocol http --env BELL=http://bell--brain.sprite.internal/ -- python3 \$HOME/boltmedic/ward/gateway.py" || true
-into ward "sprite-env service register theatre --port 8081 --protocol http" || true
-into brain "cat > start.sh" << 'START'
+step "services"
+service() {       # service SPRITE NAME PORT [ENV and command]: replaces the one that was there
+    quiet into "$1" "sprite-env service unregister $2" < /dev/null || true
+    into "$1" "sprite-env service register $2 --port $3 --protocol http $4" < /dev/null > /dev/null
+}
+service ward http 8080 "--env THEATRE_HOST=0.0.0.0 --env BELL=http://bell--brain.sprite.internal/ -- python3 \$HOME/boltmedic/ward/gateway.py"
+service ward theatre 8081
+into brain 'cat > start.sh' << 'START'
 #!/bin/bash
 # The connectors' addresses, asked for on every start. No keys anywhere.
-gateway() { sprite-env connectors find "$1" | jq -r 'select(.match == "connected") | .connector.gateway_base_url'; }
-export MODEL_URL="$(gateway openrouter)/api/v1" GITHUB_URL="$(gateway github)" BELL_HOST=0.0.0.0 WARD=http://theatre--ward.sprite.internal
+gateway() { sprite-env connectors find "$1" | python3 -c 'import json, sys
+found = json.load(sys.stdin)
+if found.get("match") == "connected": print(found["connector"]["gateway_base_url"].rstrip("/"))'; }
+MODEL=$(gateway openrouter)
+[ -n "$MODEL" ] || { echo "no OpenRouter connector for this Sprite"; sleep 20; exit 1; }
+export STATE="$HOME/state"       # what it spent and which PRs it opened outlive an update
+export MODEL_URL="$MODEL/api/v1" GITHUB_URL="$(gateway github)" BELL_HOST=0.0.0.0 WARD=http://theatre--ward.sprite.internal
 exec python3 "$HOME/boltmedic/brain/agent.py"
 START
-into brain "sprite-env service register bell --port 8082 --protocol http --env REPO=$REPO -- bash \$HOME/start.sh" || true
+service brain bell 8082 "--env REPO=$REPO -- bash \$HOME/start.sh"
 
-api "service-grant create surgeon-to-theatre --scope org --service theatre --source-label brain --target-label ward" || true
-api "service-grant create ward-to-bell --scope org --service bell --source-label ward --target-label brain" || true
+step "who may call whom"
+grant() { quiet api service-grant get "$2" "$1" --scope org < /dev/null ||
+          api "service-grant create $1 --scope org --service $2 --source-label $3 --target-label $4" < /dev/null > /dev/null; }
+grant surgeon-to-theatre theatre brain ward
+grant ward-to-bell bell ward brain
 
 # From here on the ward can't reach the internet. Strangers' code lives there.
-api "sprite network-policy set ward --input-json '{\"rules\":[{\"domain\":\"*\",\"action\":\"deny\"}]}'"
-api sprite update ward --public
-api sprite get ward | grep '"url"'
+step "the ward goes offline"
+api "sprite network-policy set ward --input-json '{\"rules\":[{\"domain\":\"*\",\"action\":\"deny\"}]}'" < /dev/null > /dev/null
+
+step "and opens its door"
+api sprite update ward --public < /dev/null > /dev/null
+api sprite get ward < /dev/null | grep -o '"url": *"[^"]*"'
