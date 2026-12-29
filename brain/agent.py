@@ -140,7 +140,7 @@ def operate(job):
         left = policy.SECONDS - (time.time() - began)
         if left < 5 or tries >= policy.TRIES or not policy.open_for_business():
             break
-        if known and (calls.left() < policy.RESERVE or failed > 1 or time.time() - began > 12):
+        if known and (calls.left() <= policy.RESERVE or failed > 1 or time.time() - began > 12):
             try:
                 if operate_with(known["source"], "from its notes: " + known["label"], known["why"], "notes")["ok"]:
                     return log

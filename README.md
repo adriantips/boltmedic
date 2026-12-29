@@ -34,7 +34,7 @@ A connector trusts the whole Sprite it's given to. You can paste your own C into
 
 They only meet through two service grants: the ward may ring the surgeon's bell, and the surgeon may call the operating theatre. The bell also wakes the surgeon up. Nobody around, nobody awake.
 
-Pull requests are only for our own patients, one per bug, never for a visitor's code. Please don't merge them, the patients need their bugs.
+Pull requests are only for [our own patients](https://github.com/adriantips/boltmedic/pulls), one per bug, never for a visitor's code. Please don't merge them, the patients need their bugs.
 
 ## What was here before Hack-mas
 
@@ -48,11 +48,13 @@ Measured in QEMU without hardware acceleration, on a Mac.
 - Cloning a program takes 71 µs. Taking over after a crash takes 72 µs. That's the average over 8,000 deaths, with no page lost.
 - It boots in about 65 ms, then shows off for four seconds.
 
-And on Fly, with the real model (DeepSeek V4.1 Flash through the OpenRouter connector):
+And on Fly, where it runs on nothing but free models from OpenRouter (Nemotron 3.5 Super VL goes first):
 
-- `test/exam.py` has twelve bugs, all written by me. Two runs in a row, it healed all twelve, in 1.2 to 8.6 seconds, 3 on average.
-- Once its first fix leaked raw memory into an answer. The trials caught it, and the second fix was fine.
-- A fix costs a fraction of a cent.
+- `test/exam.py` has twelve bugs, all written by me. It healed eleven, most of them in 5 to 15 seconds. The three that needed more thought took about a minute, and one of those is the one it gave up on.
+- The trials threw out seven bad fixes along the way. Two leaked raw memory into an answer, one moved the crash somewhere else.
+- DeepSeek V4.1 Flash, which isn't free, healed all twelve twice in a row, in about 3 seconds each. `MODELS` and `PAID=1` switch it on.
+
+Free means 50 model calls a day. When they run low, the surgeon reaches for its notes: fixes of its own that already survived the trials, for exactly this bug in exactly this source. They go through the trials again anyway, and the screen says "from its notes".
 
 ## Run it
 
