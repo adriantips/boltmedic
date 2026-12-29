@@ -4,6 +4,8 @@ Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment be
 
 ![eight programs crashing and coming back](docs/storm.png)
 
+Everything here was written during Hack-mas except [boltkernel](https://github.com/adriantips/boltkernel), my own small kernel from before the event, which sits unchanged in `vendor/` ([more on that](#what-was-here-before-hack-mas)).
+
 It's a small operating system that treats programs as patients. When one crashes, a copy from just before takes its place, with its memory intact, and everyone else's requests carry on. Meanwhile an agent on a Fly Sprite reads the chart and writes a fix. Plain code puts that fix through 2,000 broken requests. If it survives, it goes into the living program, and whoever sent the deadly request gets a real answer.
 
 Try `kill santa`. Santa keeps his list in memory, so ask him afterwards whether he forgot anyone.
