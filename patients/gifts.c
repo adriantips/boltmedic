@@ -25,10 +25,13 @@ static void swap(int n, const char *what) {
     struct gift *old = pile[n], *fresh = wrap(what);
     if (!fresh) { say("Out of wrapping paper."); return; }
     pile[n] = fresh;
+    char old_what[64];
+    strcpy(old_what, old->what);
+    int old_swaps = old->swaps;
     free(old->what);
     free(old);
-    fresh->swaps = old->swaps + 1;
-    say("Swapped %s for %s.", old->what, fresh->what);
+    fresh->swaps = old_swaps + 1;
+    say("Swapped %s for %s.", old_what, fresh->what);
 }
 
 void setup(void) { pile[count++] = wrap("a-jumper"); }
