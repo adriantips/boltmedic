@@ -82,6 +82,9 @@ try:
     t = time.time()
     code, text = post(f"/ask/{n}/santa", LETHAL["santa"])
     check(f"no free calls left, healed from its notes in {time.time() - t:.1f} s: {text[:60]}", code == 200 and text != "" and time.time() - t < 10 and len(fakes.log) == asked, (code, text))
+    post(f"/admit/{n}", json.dumps({"name": "wishes", "source": src}))
+    code, text = post(f"/ask/{n}/wishes", "a train that goes all the way around the house and back")
+    check(f"and it remembers a visitor's program: {text}", code == 200 and text.startswith("Noted a train that") and len(fakes.log) == asked, (code, text))
     check("still one pull request per bug", len(fakes.pulls) == 8)
     check("health", json.loads(urllib.request.urlopen("http://127.0.0.1:18080/health").read())["surgeon"])
 finally:

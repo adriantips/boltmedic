@@ -117,6 +117,7 @@ def operate(job):
     ward = lambda path, timeout=30, **more: call(WARD + path, {**where, **more}, timeout=timeout)
     began, tries, failed, quiet = time.time(), 0, 0, 0
     known = policy.note(chart, source)
+    enough = policy.RESERVE if chart.get("builtin") else 0       # the last free calls are for programs it hasn't met
     log = {"patient": chart["patient"], "fault": chart["fault"], "models": [], "tries": [], "fixed": False}
     facts = {k: chart[k] for k in ("patient", "fault", "words", "address", "write", "request", "frames", "rip", "rsp", "rbp", "rax", "rcx", "rdx", "rsi", "rdi")}
     messages = [{"role": "system", "content": SYSTEM},
@@ -140,7 +141,7 @@ def operate(job):
         left = policy.SECONDS - (time.time() - began)
         if left < 5 or tries >= policy.TRIES or not policy.open_for_business():
             break
-        if known and (calls.left() <= policy.RESERVE or failed > 1 or time.time() - began > 12):
+        if known and (calls.left() <= enough or failed > 1 or time.time() - began > 12):
             try:
                 if operate_with(known["source"], "from its notes: " + known["label"], known["why"], "notes")["ok"]:
                     return log

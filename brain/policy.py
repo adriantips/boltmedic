@@ -52,14 +52,14 @@ def note_key(chart, source):
 
 def note(chart, source):
     """A fix of its own that already survived the trials once, for exactly this bug in exactly this source."""
-    return _load("notes").get(note_key(chart, source)) if chart.get("builtin") else None
+    return _load("notes").get(note_key(chart, source))
 
 
 def remember(chart, source, new, label, why):
-    if chart.get("builtin"):
-        with _lock:
-            n = _load("notes")
-            n[note_key(chart, source)] = {"source": new, "label": label, "why": why}
+    with _lock:
+        n, key = _load("notes"), note_key(chart, source)
+        if key not in n and (chart.get("builtin") or len(n) < 300 and len(new) < 8000):     # the first one stays
+            n[key] = {"source": new, "label": label, "why": why}
             _save("notes", n)
 
 
