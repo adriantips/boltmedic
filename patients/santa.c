@@ -19,13 +19,15 @@ static struct child *find(const char *name) {
 
 static void add(const char *name, const char *verdict) {
     char clean[24];
-    strcpy(clean, name);
+    strncpy(clean, name, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
     int nice = !strcmp(verdict, "nice");
     struct child *c = find(clean);
     if (!c) {
         if (count == MAX) { say("The list is full."); return; }
         c = &list[count++];
-        strcpy(c->name, clean);
+        strncpy(c->name, clean, sizeof(c->name) - 1);
+        c->name[sizeof(c->name) - 1] = '\0';
     }
     c->nice = nice;
     say("%s is on the %s list.", c->name, nice ? "nice" : "naughty");
