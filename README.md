@@ -32,7 +32,9 @@ A connector trusts the whole Sprite it's given to. You can paste your own C into
 | **ward** | the machines, the compiler, the web page | none | blocked |
 | **brain** | the surgeon | OpenRouter, GitHub | yes |
 
-They only meet through two service grants: the ward may ring the surgeon's bell, and the surgeon may call the operating theatre. The bell also wakes the surgeon up. Nobody around, nobody awake.
+There's a fuse too. Everything here lives on free credit, so the ward adds up what being awake costs and closes for the day at 40 cents.
+
+The two Sprites only meet through two service grants: the ward may ring the surgeon's bell, and the surgeon may call the operating theatre. The bell also wakes the surgeon up. Nobody around, nobody awake.
 
 Pull requests are only for [our own patients](https://github.com/adriantips/boltmedic/pulls), one per bug, never for a visitor's code. Please don't merge them, the patients need their bugs.
 

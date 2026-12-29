@@ -29,7 +29,7 @@ service() {       # service SPRITE NAME PORT [ENV and command]: replaces the one
     quiet into "$1" "sprite-env service unregister $2" < /dev/null || true
     into "$1" "sprite-env service register $2 --port $3 --protocol http $4" < /dev/null > /dev/null
 }
-service ward http 8080 "--env THEATRE_HOST=0.0.0.0 --env BELL=http://bell--brain.sprite.internal/ -- python3 \$HOME/boltmedic/ward/gateway.py"
+service ward http 8080 "--env THEATRE_HOST=0.0.0.0 --env STATE=\$HOME/state --env BELL=http://bell--brain.sprite.internal/ -- python3 \$HOME/boltmedic/ward/gateway.py"
 service ward theatre 8081
 into brain 'cat > start.sh' << 'START'
 #!/bin/bash

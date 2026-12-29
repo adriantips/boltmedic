@@ -27,6 +27,10 @@ AWAY = 45                                       # seconds without a viewer befor
 OLDEST = 40 * 60                                # and nobody keeps one forever while others wait
 FORGOTTEN = int(os.environ.get("FORGOTTEN", "900"))     # an open tab nobody touches doesn't get to keep two Sprites awake
 
+DAY, MONTH = float(os.environ.get("DAY_DOLLARS", "0.40")), float(os.environ.get("MONTH_DOLLARS", "4.00"))
+METER = os.path.join(os.environ["STATE"], "meter.json") if os.environ.get("STATE") else ""
+CPU_HOUR, GIB_HOUR, AWAKE_GIB = 0.0385, 0.021875, 1.6     # Fly's prices, and what both Sprites use while somebody's here
+
 machines, lock = {}, threading.RLock()
 wake = threading.Condition(lock)                # something for the surgeon
 surgeon_open = False
@@ -273,6 +277,47 @@ def bell():
             m.link()
 
 
+class Meter:
+    """The free credit is $5 a month and going over it bills the whole month, so there's a fuse."""
+    def __init__(self):
+        try:
+            self.days = json.loads(read(METER))
+        except (OSError, ValueError):
+            self.days = {}
+
+    def cpu(self):
+        try:
+            t = read("/proc/stat").split("\n", 1)[0].split()[1:]
+            return (sum(map(int, t[:3])) + sum(map(int, t[5:7]))) / os.sysconf("SC_CLK_TCK")
+        except OSError:
+            return 0
+
+    def blown(self):
+        today = time.time() // 86400
+        return self.days.get(str(int(today)), 0) >= DAY or sum(d for k, d in self.days.items() if int(k) > today - 31) >= MONTH
+
+    def run(self):
+        was, then = self.cpu(), time.time()
+        while True:
+            time.sleep(10)
+            now, cpu, k = time.time(), self.cpu(), str(int(time.time() // 86400))
+            spent = max(0, cpu - was) * CPU_HOUR / 3600 + min(now - then, 15) * AWAKE_GIB * GIB_HOUR / 3600     # asleep is free
+            was, then = cpu, now
+            self.days[k] = self.days.get(k, 0) + spent
+            if METER:
+                with open(METER + ".new", "w") as f:
+                    json.dump(self.days, f)
+                os.replace(METER + ".new", METER)
+            if self.blown():
+                with lock:
+                    left = list(machines.values())
+                for m in left:
+                    m.close()
+
+
+meter = Meter()
+
+
 def janitor():
     while True:
         time.sleep(5)
@@ -498,6 +543,8 @@ class Web(Quiet):
 
     def start(self):
         self.body()
+        if meter.blown():
+            return self.out(503, {"error": "BoltMedic lives on free credit, and today's is used up. It's back after midnight UTC. Until then: github.com/adriantips/boltmedic"})
         who = self.headers.get("Fly-Client-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
         with lock:
             mine = [m for m in machines.values() if who and m.owner == who]
@@ -552,7 +599,10 @@ class Server(ThreadingHTTPServer):
 
 def main():
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    if METER:
+        os.makedirs(os.path.dirname(METER), exist_ok=True)
     threading.Thread(target=janitor, daemon=True).start()
+    threading.Thread(target=meter.run, daemon=True).start()
     if BELL:
         threading.Thread(target=bell, daemon=True).start()
     threading.Thread(target=Server((THEATRE_HOST, THEATRE_PORT), Theatre).serve_forever, daemon=True).start()
