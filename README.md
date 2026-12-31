@@ -6,7 +6,11 @@ Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment be
 
 ![eight programs crashing and coming back](docs/storm.png)
 
-**This is a real operating system, not a web page that looks like one.** There's no Linux under it. It boots from a 2 MB disk image with its own kernel, and it works on my PC. The page streams the screen of one that's running in QEMU on a Sprite, and every visitor gets their own.
+**This is a real operating system, not a web page that looks like one.** There's no Linux under it. It boots from a 2 MB disk image with its own kernel. The page streams the screen of one that's running in QEMU on a Sprite, and every visitor gets their own.
+
+And this is my PC, started from a USB stick. All eight programs just crashed and came back. The surgeon on Fly has healed Santa already and is busy with the other seven.
+
+<img src="docs/real-pc.jpg" width="560" alt="BoltMedic on a real monitor: eight crashes, each back after 21 microseconds, Santa healed after a second">
 
 BoltMedic was written during Hack-mas. It stands on two older things of mine, both in `vendor/`: [boltkernel](https://github.com/adriantips/boltkernel), my small kernel, and for real PCs the network drivers from my other OS ([more on that](#what-was-here-before-hack-mas)).
 
@@ -50,10 +54,11 @@ Everything else was written during Hack-mas: the medic, the patients, the ward, 
 
 ## Numbers
 
-Measured in QEMU without hardware acceleration, on a Mac.
+Measured in QEMU without hardware acceleration, on a Mac, unless it says my PC.
 
 - The kernel is 215 KB, with eight programs and their known fixes inside.
 - Cloning a program takes 71 µs. Taking over after a crash takes 72 µs. That's the average over 8,000 deaths, with no page lost.
+- On my PC the takeover took 21 µs, for each of the eight in the photo.
 - It boots in about 65 ms, then shows off for four seconds.
 
 And on Fly, with real models through the OpenRouter connector:
@@ -86,6 +91,8 @@ python3 test/whole.py play
 With a cable in, it gets on the network by itself and calls the same surgeon as the web page, over TLS 1.3. For Wi-Fi, type `wifi`, then `wifi` and a number. `net` shows how it's going. Your Wi-Fi password stays in memory until you turn the PC off. A PC with no network still heals, with the fixes it already knows.
 
 It has drivers for a lot of wired cards from the late nineties on, USB network sticks, and Wi-Fi from Intel, Atheros and Realtek. I tried 69 of them, but in an emulator, many as pretend chips I wrote myself, so yours may still surprise me. Wi-Fi with a password only met one made-up access point so far.
+
+The only real PC so far is mine. It reached the surgeon, and all eight were healed with the first fix, 1.0 to 3.1 seconds after the crash.
 
 The ward doesn't take a PC's word for anything, so fixes made there never become new pull requests.
 
