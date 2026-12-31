@@ -28,12 +28,24 @@ static void set(const char *name, const char *text) {
     say("Card %s saved.", c->name);
 }
 
+static int depth[MAX];
+static int ndepth;
 static void print(const char *text) {
     while (*text) {
         const char *end = *text == '{' ? strchr(text, '}') : NULL;
         if (!end) { say("%c", *text++); continue; }
         struct card *c = find(text + 1, (int)(end - text) - 1);
-        if (c) print(c->text); else say("?");
+        if (c) {
+            int loop = 0;
+            for (int i = 0; i < ndepth; i++)
+                if (depth[i] == (int)(c - cards)) { loop = 1; break; }
+            if (loop) say("?");
+            else {
+                depth[ndepth++] = (int)(c - cards);
+                print(c->text);
+                ndepth--;
+            }
+        } else say("?");
         text = end + 1;
     }
 }
