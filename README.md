@@ -2,15 +2,15 @@
 
 Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment before, finds a fix, patches it while it runs, and leaves you a pull request.
 
-**Try it: [ward-bjsyk.sprites.app](https://ward-bjsyk.sprites.app)**, and type `storm`. Or watch [a minute of it](docs/demo.mp4). Or [boot it on your own PC](#on-a-real-pc).
+**Try it: [ward-bjsyk.sprites.app](https://ward-bjsyk.sprites.app)**, and type `storm`. Or watch [a minute of it](https://cdn.jsdelivr.net/gh/adriantips/boltmedic@main/docs/demo.mp4). Or [boot it on your own PC](#on-a-real-pc).
 
 ![eight programs crashing and coming back](docs/storm.png)
 
 **This is a real operating system, not a web page that looks like one.** There's no Linux under it. It boots from a 2 MB disk image with its own kernel. The page streams the screen of one that's running in QEMU on a Sprite, and every visitor gets their own.
 
-And this is my PC, started from a USB stick. All eight programs just crashed and came back. The surgeon on Fly has healed Santa already and is busy with the other seven. [The video](docs/real-pc.mp4) has the rest: a second storm and another go at Santa, and nobody even crashes.
+And this is my PC, started from a USB stick. All eight programs just crashed and came back. The surgeon on Fly has healed Santa already and is busy with the other seven. [The video](https://cdn.jsdelivr.net/gh/adriantips/boltmedic@main/docs/real-pc.mp4) has the rest: a second storm and another go at Santa, and nobody even crashes.
 
-<a href="docs/real-pc.mp4"><img src="docs/real-pc.jpg" width="560" alt="BoltMedic on a real monitor: eight crashes, each back after 21 microseconds, Santa healed after a second"></a>
+<a href="https://cdn.jsdelivr.net/gh/adriantips/boltmedic@main/docs/real-pc.mp4"><img src="docs/real-pc.jpg" width="560" alt="BoltMedic on a real monitor: eight crashes, each back after 21 microseconds, Santa healed after a second"></a>
 
 BoltMedic was written during Hack-mas. It stands on two older things of mine, both in `vendor/`: [boltkernel](https://github.com/adriantips/boltkernel), my small kernel, and for real PCs the network drivers from my other OS ([more on that](#what-was-here-before-hack-mas)).
 
@@ -93,6 +93,8 @@ With a cable in, it gets on the network by itself and calls the same surgeon as 
 It has drivers for a lot of wired cards from the late nineties on, USB network sticks, and Wi-Fi from Intel, Atheros and Realtek. I tried 69 of them, but in an emulator, many as pretend chips I wrote myself, so yours may still surprise me. Wi-Fi with a password only met one made-up access point so far.
 
 The only real PC so far is mine. It reached the surgeon, and all eight were healed with the first fix, 1.0 to 3.1 seconds after the crash.
+
+https://github.com/user-attachments/assets/b36d5025-90d5-4558-986b-41ae439c985e
 
 The ward doesn't take a PC's word for anything, so fixes made there never become new pull requests.
 
