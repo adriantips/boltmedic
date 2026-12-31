@@ -8,9 +8,9 @@ Your program hits a fatal bug at 3 AM. BoltMedic brings it back from a moment be
 
 **This is a real operating system, not a web page that looks like one.** There's no Linux under it. It boots from a 2 MB disk image with its own kernel. The page streams the screen of one that's running in QEMU on a Sprite, and every visitor gets their own.
 
-And this is my PC, started from a USB stick. All eight programs just crashed and came back. The surgeon on Fly has healed Santa already and is busy with the other seven.
+And this is my PC, started from a USB stick. All eight programs just crashed and came back. The surgeon on Fly has healed Santa already and is busy with the other seven. [The video](docs/real-pc.mp4) has the rest: a second storm and another go at Santa, and nobody even crashes.
 
-<img src="docs/real-pc.jpg" width="560" alt="BoltMedic on a real monitor: eight crashes, each back after 21 microseconds, Santa healed after a second">
+<a href="docs/real-pc.mp4"><img src="docs/real-pc.jpg" width="560" alt="BoltMedic on a real monitor: eight crashes, each back after 21 microseconds, Santa healed after a second"></a>
 
 BoltMedic was written during Hack-mas. It stands on two older things of mine, both in `vendor/`: [boltkernel](https://github.com/adriantips/boltkernel), my small kernel, and for real PCs the network drivers from my other OS ([more on that](#what-was-here-before-hack-mas)).
 
