@@ -11,6 +11,8 @@ LETHAL("SEND 4 I have been good all year and I can prove it, ask my sister");
 
 static void keep(int n, const char *text) {
     if (n <= 0 || n > 900) { say("That's no length for a letter."); return; }
+    size_t real = strlen(text);
+    if ((size_t)n != real) { say("That length does not match the text."); return; }
     char *copy = malloc((size_t)n + 1);
     if (!copy) { say("The mailbag is full."); return; }
     strcpy(copy, text);
