@@ -13,6 +13,7 @@ static int share(int ml, int people) {
 
 static void pour(int ml, int people) {
     if (ml < 0) { say("You can't pour cocoa back."); return; }
+    if (people <= 0) { say("I need at least one person."); return; }
     int each = share(ml, people);
     pots++;
     poured += ml;
